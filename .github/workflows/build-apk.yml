@@ -10,33 +10,36 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
-        run: npm install
+        run: bun install --frozen-lockfile
 
       - name: Build web app
-        run: npm run build
+        run: bun run build
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Capacitor
+      - name: Install Capacitor
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init NibashFlow com.nibashflow.app --web-dir=dist
-          npx cap add android
-          npx cap sync android
+          bun add @capacitor/core @capacitor/android
+          bun add -d @capacitor/cli
+
+      - name: Initialize Android
+        run: |
+          bunx cap init NibashFlow com.nibashflow.app --web-dir=dist
+          bunx cap add android
+          bunx cap sync android
 
       - name: Build APK
         working-directory: android
