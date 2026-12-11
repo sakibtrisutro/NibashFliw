@@ -150,7 +150,7 @@ export const DeliberateDropDeck: React.FC<DeliberateDropDeckProps> = ({
   return (
     <div
       data-testid={testId}
-      className="rounded-2xl bg-[#EAE5D7] border border-[#234C46]/18 p-5 space-y-4"
+      className="desk-mat-25d rounded-2xl p-5 space-y-4"
     >
       {/* Clear Bengali sentence above the desk */}
       <p className="text-base font-medium text-[#252A28]" data-testid={testId ? `${testId}-sentence` : undefined}>
@@ -170,7 +170,9 @@ export const DeliberateDropDeck: React.FC<DeliberateDropDeckProps> = ({
               reducedMotion
                 ? undefined
                 : {
-                    transform: `translate3d(${offset.x}px, ${offset.y}px, 0) rotate(${tilt}deg) scale(${
+                    transform: `perspective(900px) translate3d(${offset.x}px, ${offset.y}px, 0) rotateX(${
+                      dragging ? 6 : 2.5
+                    }deg) rotateZ(${tilt}deg) scale(${
                       waiting ? 0.97 : dragging ? 1.04 : 1
                     })`,
                     transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
@@ -178,24 +180,24 @@ export const DeliberateDropDeck: React.FC<DeliberateDropDeckProps> = ({
                     zIndex: dragging ? 50 : 10,
                   }
             }
-            className={`w-full max-w-[300px] rounded-2xl p-5 select-none ${
-              dragging ? 'card-physical-lifted cursor-grabbing' : 'card-physical cursor-grab'
+            className={`w-full max-w-[300px] rounded-2xl p-5 select-none card-block-emerald ${
+              dragging ? 'ring-2 ring-[#234C46] shadow-2xl cursor-grabbing' : 'cursor-grab'
             } ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-sm font-medium text-[#234C46]">{cardTitle}</p>
+                <p className="text-sm font-semibold text-[#144732]">{cardTitle}</p>
                 <p className="text-base text-[#252A28] mt-1">{cardSubtitle}</p>
               </div>
               {cardAmountText && (
-                <p className="text-xl font-bold text-[#252A28] tabular-nums shrink-0">
+                <p className="text-xl font-bold text-[#0F3827] tabular-nums shrink-0">
                   {cardAmountText}
                 </p>
               )}
             </div>
 
             {!reducedMotion && !disabled && (
-              <p className="mt-3 text-xs text-[#525B57]">
+              <p className="mt-3 text-xs text-[#2E5445]">
                 কার্ডটি টেনে পাশের ঘরে ছেড়ে দিন
               </p>
             )}
@@ -208,8 +210,8 @@ export const DeliberateDropDeck: React.FC<DeliberateDropDeckProps> = ({
           data-testid={testId ? `${testId}-zone` : undefined}
           className={`min-h-[144px] rounded-2xl border-2 border-dashed flex flex-col items-center justify-center p-5 text-center transition-colors duration-150 ${
             overZone
-              ? 'border-[#234C46] bg-[#234C46]/12'
-              : 'border-[#234C46]/40 bg-[#FFFFFF]/65'
+              ? 'border-[#234C46] bg-[#234C46]/15'
+              : 'border-[#234C46]/45 bg-[#FAF3E3]/75'
           }`}
         >
           <p className="text-sm font-medium text-[#525B57]">
@@ -239,7 +241,7 @@ export const DeliberateDropDeck: React.FC<DeliberateDropDeckProps> = ({
         <p
           role="status"
           data-testid={testId ? `${testId}-missed` : undefined}
-          className="text-sm font-medium text-[#252A28] bg-white/80 border border-[#234C46]/20 rounded-xl px-4 py-2.5"
+          className="text-sm font-medium text-[#252A28] bg-[#FAF4E6]/90 border border-[#234C46]/20 rounded-xl px-4 py-2.5"
         >
           {missedError}
         </p>

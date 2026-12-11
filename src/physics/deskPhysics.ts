@@ -10,23 +10,24 @@ export interface CardBody {
   vy: number;
   width: number;
   height: number;
-  tiltDeg: number;
-  baseTiltDeg: number;
-  depth: number; // 0..3 for subtle scale/shadow depth
-  mass: number; // 1 = normal, 2.2 = heavy backup card
+  tiltX: number; // 2.5D pitch (deg)
+  tiltY: number; // 2.5D yaw (deg)
+  tiltZ: number; // 2.5D roll (deg)
+  baseTiltZ: number;
+  depth: number; // 0..3 for subtle z-elevation
+  mass: number; // 1 = normal, 2.4 = heavy backup card
   dragging: boolean;
 }
 
 export interface PhysicsStepResult {
   bodies: CardBody[];
   awake: boolean;
-  bumped: boolean;
 }
 
-const MAX_SPEED = 780; // px/s cap so flicks cannot fling across the desk
-const SLEEP_VELOCITY_EPS = 1.6;
-const SLEEP_DIST_EPS = 0.6;
-const RESTITUTION = 0.2;
+const MAX_SPEED = 760; // px/s cap so flicks cannot fling across the desk
+const SLEEP_VELOCITY_EPS = 1.2;
+const SLEEP_DIST_EPS = 0.5;
+const RESTITUTION = 0.18;
 
 export function computeDeskAnchors(
   ids: string[],
@@ -35,13 +36,13 @@ export function computeDeskAnchors(
   cardWidth: number,
   cardHeight: number,
 ): CardBody[] {
-  const safeWidth = Math.max(340, deskWidth);
-  const gap = 24;
+  const safeWidth = Math.max(260, deskWidth);
+  const gap = 28;
   const cols =
     kind === 'home'
-      ? safeWidth >= 960
+      ? safeWidth >= 1060
         ? 4
-        : safeWidth >= 640
+        : safeWidth >= 560
           ? 2
           : 1
       : kind === 'backup'
@@ -49,6 +50,7 @@ export function computeDeskAnchors(
           ? 2
           : 1
         : Math.max(1, Math.min(4, Math.floor((safeWidth - 32) / (cardWidth + gap))));
+  const rowGap = cols === 1 ? 18 : gap;
 
   const totalRowWidth = cols * cardWidth + (cols - 1) * gap;
   const startX = Math.max(16, (safeWidth - totalRowWidth) / 2);
@@ -58,36 +60,39 @@ export function computeDeskAnchors(
     const row = Math.floor(idx / cols);
 
     let ax = startX + col * (cardWidth + gap);
-    let ay = 18 + row * (cardHeight + gap);
-    let baseTiltDeg = 0;
+    let ay = 20 + row * (cardHeight + rowGap);
+    let baseTiltZ = 0;
     let depth = 1;
     let mass = 1;
 
     if (kind === 'home') {
-      // Four floating cards at slightly varied depths
-      depth = idx % 2 === 0 ? 1.5 : 0.8;
-      ay += idx % 2 === 1 ? 10 : 0;
-      baseTiltDeg = idx % 2 === 0 ? -0.7 : 0.7;
+      // Four large floating cards at varied depths
+      depth = idx % 2 === 0 ? 1.8 : 0.9;
+      ay += cols > 1 && idx % 2 === 1 ? 10 : 0;
+      baseTiltZ = idx % 2 === 0 ? -0.65 : 0.65;
     } else if (kind === 'buildings') {
-      // Loose row; slight organic tilt
-      baseTiltDeg = ((idx % 3) - 1) * 0.9;
-      depth = 1.1;
+      const swayX = cols > 1 ? (idx % 2 === 0 ? -7 : 7) : 0;
+      ax = Math.max(12, Math.min(safeWidth - cardWidth - 12, ax + swayX));
+      baseTiltZ = ((idx % 3) - 1) * 1.1;
+      depth = 1.2;
     } else if (kind === 'tenants') {
-      // Loose pile feel with gentle natural scatter
-      const scatterX = ((idx * 19) % 18) - 9;
-      const scatterY = ((idx * 13) % 14) - 7;
-      ax += scatterX;
+      // Playful left-right staggered pile without overlapping anchors
+      const rowSway = row % 2 === 0 ? -12 : 12;
+      const itemSway = idx % 2 === 0 ? -6 : 8;
+      const scatterX = cols > 1 ? rowSway + itemSway : idx % 2 === 0 ? -10 : 10;
+      const scatterY = cols > 1 ? ((idx % 3) - 1) * 7 : 0;
+      ax = Math.max(10, Math.min(safeWidth - cardWidth - 10, ax + scatterX));
       ay += scatterY;
-      baseTiltDeg = (((idx * 7) % 9) - 4) * 0.55;
-      depth = 1 + (idx % 3) * 0.3;
+      baseTiltZ = (((idx * 7) % 9) - 4) * 0.65;
+      depth = 1 + (idx % 3) * 0.4;
     } else if (kind === 'loans') {
-      // Slightly pinned board
-      baseTiltDeg = ((idx % 2) === 0 ? -0.4 : 0.4);
+      const swayX = idx % 2 === 0 ? -8 : 8;
+      ax = Math.max(10, Math.min(safeWidth - cardWidth - 10, ax + swayX));
+      baseTiltZ = idx % 2 === 0 ? -0.8 : 0.8;
       mass = 1.3;
     } else if (kind === 'backup') {
-      // Heavy, deliberate card
       mass = 2.4;
-      baseTiltDeg = 0;
+      baseTiltZ = 0;
       depth = 0.6;
     }
 
@@ -101,8 +106,10 @@ export function computeDeskAnchors(
       vy: 0,
       width: cardWidth,
       height: cardHeight,
-      tiltDeg: baseTiltDeg,
-      baseTiltDeg,
+      tiltX: 2.5,
+      tiltY: 0,
+      tiltZ: baseTiltZ,
+      baseTiltZ,
       depth,
       mass,
       dragging: false,
@@ -122,14 +129,16 @@ export function stepDeskPhysics(
   const damping = kind === 'backup' ? 0.72 : 0.84;
 
   const next = bodies.map((b) => ({ ...b }));
-  let bumped = false;
 
-  // 1. Spring toward anchor + damping + speed cap
+  // 1. Spring toward anchor + 2.5D velocity tilt + speed cap
   for (const b of next) {
     if (b.dragging) {
-      b.tiltDeg = Math.max(-8, Math.min(8, b.vx * 0.015));
+      b.tiltZ = Math.max(-7, Math.min(7, b.vx * 0.012));
+      b.tiltY = Math.max(-10, Math.min(10, b.vx * 0.016));
+      b.tiltX = Math.max(-8, Math.min(10, 4 - b.vy * 0.014));
       continue;
     }
+
     const dx = b.anchorX - b.x;
     const dy = b.anchorY - b.y;
     const ax = (dx * springK) / b.mass;
@@ -166,11 +175,15 @@ export function stepDeskPhysics(
       b.vy = -Math.abs(b.vy) * RESTITUTION;
     }
 
-    const targetTilt = b.baseTiltDeg + Math.max(-6, Math.min(6, b.vx * 0.012));
-    b.tiltDeg += (targetTilt - b.tiltDeg) * 0.2;
+    const targetTiltZ = b.baseTiltZ + Math.max(-6, Math.min(6, b.vx * 0.01));
+    const targetTiltY = Math.max(-8, Math.min(8, b.vx * 0.012));
+    const targetTiltX = 2.5 + Math.max(-6, Math.min(6, -b.vy * 0.01));
+    b.tiltZ += (targetTiltZ - b.tiltZ) * 0.2;
+    b.tiltY += (targetTiltY - b.tiltY) * 0.2;
+    b.tiltX += (targetTiltX - b.tiltX) * 0.2;
   }
 
-  // 2. Soft pairwise AABB bump & neighbor lean
+  // 2. Soft pairwise AABB bump & neighbor push (allows crossed cards to glide back to their anchors)
   for (let i = 0; i < next.length; i++) {
     for (let j = i + 1; j < next.length; j++) {
       const a = next[i];
@@ -184,28 +197,30 @@ export function stepDeskPhysics(
       const overlapY = (a.height + b.height) / 2 - Math.abs(cyB - cyA);
 
       if (overlapX > 0 && overlapY > 0) {
-        bumped = true;
         if (overlapX < overlapY) {
+          // If cards are currently crossed relative to their home anchors, don't deadlock them
+          if ((a.anchorX - b.anchorX) * (cxA - cxB) < 0) continue;
           const dir = cxB >= cxA ? 1 : -1;
-          const push = Math.min(overlapX * 0.35, 18);
+          const push = Math.min(overlapX * 0.35, 14);
           if (!a.dragging) {
             a.x -= dir * (push / a.mass);
-            a.vx -= dir * (45 / a.mass) * (1 + RESTITUTION);
+            a.vx -= dir * (32 / a.mass) * (1 + RESTITUTION);
           }
           if (!b.dragging) {
             b.x += dir * (push / b.mass);
-            b.vx += dir * (45 / b.mass) * (1 + RESTITUTION);
+            b.vx += dir * (32 / b.mass) * (1 + RESTITUTION);
           }
         } else {
+          if ((a.anchorY - b.anchorY) * (cyA - cyB) < 0) continue;
           const dir = cyB >= cyA ? 1 : -1;
-          const push = Math.min(overlapY * 0.35, 18);
+          const push = Math.min(overlapY * 0.35, 14);
           if (!a.dragging) {
             a.y -= dir * (push / a.mass);
-            a.vy -= dir * (45 / a.mass) * (1 + RESTITUTION);
+            a.vy -= dir * (32 / a.mass) * (1 + RESTITUTION);
           }
           if (!b.dragging) {
             b.y += dir * (push / b.mass);
-            b.vy += dir * (45 / b.mass) * (1 + RESTITUTION);
+            b.vy += dir * (32 / b.mass) * (1 + RESTITUTION);
           }
         }
       }
@@ -233,9 +248,11 @@ export function stepDeskPhysics(
       b.y = b.anchorY;
       b.vx = 0;
       b.vy = 0;
-      b.tiltDeg = b.baseTiltDeg;
+      b.tiltZ = b.baseTiltZ;
+      b.tiltY = 0;
+      b.tiltX = 2.5;
     }
   }
 
-  return { bodies: next, awake, bumped };
+  return { bodies: next, awake };
 }

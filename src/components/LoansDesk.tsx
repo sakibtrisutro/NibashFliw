@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { getLoanRemainingPaisa, recordLoanRepayment } from '../core/accounting';
+import {
+  deleteLoanCascade,
+  getLoanRemainingPaisa,
+  recordLoanRepayment,
+} from '../core/accounting';
 import { formatDateBn, formatTaka, parseTakaInputToPaisa, todayIsoDhaka } from '../core/format';
 import { COPY, METHOD_LABELS } from '../core/i18n';
 import { exportStatementPdf, exportStatementPng, type StatementCardData } from '../core/statementExport';
 import type { AppLanguage, NibashDatabase, PaymentMethod, PersonalLoan } from '../core/types';
 import { DeliberateDropDeck } from './DeliberateDropDeck';
 import { CardDeskSurface, type DeskCardDescriptor } from './PhysicalCard';
-import { FileDown, ImageDown, Plus, RotateCw } from 'lucide-react';
+import { FileDown, ImageDown, Plus, RotateCw, Trash2 } from 'lucide-react';
 
 interface LoansDeskProps {
   db: NibashDatabase;
@@ -33,44 +37,45 @@ export const LoansDesk: React.FC<LoansDeskProps> = ({
   const [phone, setPhone] = useState('');
   const [principalInput, setPrincipalInput] = useState('');
   const [notes, setNotes] = useState('');
+  const [confirmDeleteLoanId, setConfirmDeleteLoanId] = useState<string | null>(null);
 
   const selectedLoan = db.loans.find((l) => l.id === selectedLoanId) ?? db.loans[0] ?? null;
 
-  const loanCards: DeskCardDescriptor[] = db.loans.map((loan) => {
+  const loanColorPool = ['card-block-plum', 'card-block-amber', 'card-block-indigo', 'card-block-teal'];
+
+  const loanCards: DeskCardDescriptor[] = db.loans.map((loan, idx) => {
     const remaining = getLoanRemainingPaisa(db, loan.id);
     const repayments = db.loanRepayments.filter(
       (r) => r.loanId === loan.id && r.status === 'posted',
     );
     const lastRepay = repayments[0];
     const isSel = selectedLoan?.id === loan.id;
+    const paletteCls = remaining === 0 ? 'card-block-emerald' : loanColorPool[idx % loanColorPool.length];
 
     return {
       id: loan.id,
-      render: () => (
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedLoanId(loan.id);
-            setFlippedBack(false);
-          }}
-          className={`w-full h-full text-left rounded-2xl p-5 cursor-pointer transition-all ${
-            isSel ? 'card-physical-lifted' : 'card-physical'
+      ariaLabel: `${loan.personName} ${formatTaka(remaining)}`,
+      render: ({ isDragging }) => (
+        <div
+          className={`w-full h-full flex flex-col items-center justify-center text-center rounded-2xl p-5 transition-all ${paletteCls} ${
+            isDragging || isSel ? 'ring-2 ring-[#234C46] shadow-2xl' : ''
           }`}
         >
-          <div className="flex items-center justify-between text-xs text-[#525B57]">
+          <div className="flex items-center justify-center gap-2 text-xs text-[#464E4B]">
             <span>{lang === 'bn' ? 'ব্যক্তিগত লোন' : 'Personal Loan'}</span>
+            <span aria-hidden="true">·</span>
             <span>{remaining === 0 ? t.moneyWords.jomaHoyeche : t.moneyWords.baki}</span>
           </div>
           <h3 className="text-xl font-bold text-[#252A28] mt-1">{loan.personName}</h3>
           <p className="text-2xl font-bold text-[#252A28] tabular-nums mt-2">
             {formatTaka(remaining)}
           </p>
-          <p className="text-xs text-[#525B57] mt-2">
+          <p className="text-xs text-[#464E4B] mt-2">
             {lastRepay
               ? `${lang === 'bn' ? 'শেষ ফেরত:' : 'Last:'} ${formatTaka(lastRepay.amountPaisa)}`
               : `${lang === 'bn' ? 'আসল:' : 'Principal:'} ${formatTaka(loan.principalPaisa)}`}
           </p>
-        </button>
+        </div>
       ),
     };
   });
@@ -119,12 +124,12 @@ export const LoansDesk: React.FC<LoansDeskProps> = ({
 
   return (
     <div className="space-y-8" data-testid="loans-desk">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="desk-header-plaque rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-[#252A28]">
             {lang === 'bn' ? 'ব্যক্তিগত লোন বোর্ড' : 'Personal Loans Board'}
           </h2>
-          <p className="text-sm text-[#525B57]">
+          <p className="text-sm text-[#464E4B]">
             {lang === 'bn'
               ? 'বাড়ি ভাড়ার হিসাব থেকে সম্পূর্ণ আলাদা — লোন ফেরত ভাড়া জমার মধ্যে যুক্ত হয় না।'
               : 'Strictly separate from property rent totals.'}
@@ -169,7 +174,7 @@ export const LoansDesk: React.FC<LoansDeskProps> = ({
             setNotes('');
             setShowAddLoan(false);
           }}
-          className="card-physical rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-4 items-end"
+          className="card-block-plum rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-4 items-end"
         >
           <div>
             <label className="block text-sm font-medium mb-1">
@@ -180,7 +185,7 @@ export const LoansDesk: React.FC<LoansDeskProps> = ({
               required
               value={personName}
               onChange={(e) => setPersonName(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6]"
             />
           </div>
           <div>
@@ -191,7 +196,7 @@ export const LoansDesk: React.FC<LoansDeskProps> = ({
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 tabular-nums"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] tabular-nums"
             />
           </div>
           <div>
@@ -204,7 +209,7 @@ export const LoansDesk: React.FC<LoansDeskProps> = ({
               required
               value={principalInput}
               onChange={(e) => setPrincipalInput(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 tabular-nums"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] tabular-nums"
             />
           </div>
           <button
@@ -219,38 +224,85 @@ export const LoansDesk: React.FC<LoansDeskProps> = ({
       {db.loans.length === 0 ? (
         <div className="card-physical rounded-2xl p-8 text-center text-[#525B57]">{t.empty.loans}</div>
       ) : (
-        <CardDeskSurface
-          kind="loans"
-          cards={loanCards}
-          cardWidth={264}
-          cardHeight={156}
-          selectedId={selectedLoan?.id ?? null}
-          reducedMotion={reducedMotion}
-          onCardSelect={(id) => {
-            setSelectedLoanId(id);
-            setFlippedBack(false);
-          }}
-          testId="loans-board-surface"
-        />
+        <div className="desk-mat-25d rounded-3xl p-4">
+          <CardDeskSurface
+            kind="loans"
+            cards={loanCards}
+            cardWidth={264}
+            cardHeight={156}
+            selectedId={selectedLoan?.id ?? null}
+            reducedMotion={reducedMotion}
+            onCardSelect={(id) => {
+              setSelectedLoanId(id);
+              setFlippedBack(false);
+            }}
+            testId="loans-board-surface"
+          />
+        </div>
       )}
 
       {selectedLoan && (
-        <section className="space-y-5 pt-4 border-t border-[#234C46]/15">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="space-y-5 pt-2">
+          <div className="desk-header-plaque rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xl font-bold text-[#252A28]">
               {selectedLoan.personName} —{' '}
               {formatTaka(getLoanRemainingPaisa(db, selectedLoan.id))}{' '}
               {lang === 'bn' ? 'পাওনা আছে' : 'remaining'}
             </h3>
-            <button
-              type="button"
-              onClick={() => setFlippedBack((f) => !f)}
-              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#234C46] text-[#234C46] text-sm font-semibold cursor-pointer"
-            >
-              <RotateCw className="w-4 h-4" />
-              <span>{flippedBack ? t.actions.flipToFront : t.actions.flipToStatement}</span>
-            </button>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => setFlippedBack((f) => !f)}
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#234C46] text-[#234C46] bg-[#FAF4E6] text-sm font-semibold cursor-pointer"
+              >
+                <RotateCw className="w-4 h-4" />
+                <span>{flippedBack ? t.actions.flipToFront : t.actions.flipToStatement}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="delete-loan-btn"
+                onClick={() =>
+                  setConfirmDeleteLoanId(
+                    confirmDeleteLoanId === selectedLoan.id ? null : selectedLoan.id,
+                  )
+                }
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-sm font-semibold text-[#6A2617] hover:bg-[#F5C5B6] cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'লোন মুছুন' : 'Delete Loan'}</span>
+              </button>
+            </div>
           </div>
+
+          {confirmDeleteLoanId === selectedLoan.id && (
+            <div className="card-block-coral rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-bold text-[#4C190E]">
+                {lang === 'bn'
+                  ? `"${selectedLoan.personName}"-এর এই লোন কার্ড মুছে ফেলবেন?`
+                  : `Delete loan card for "${selectedLoan.personName}"?`}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onUpdateDb(deleteLoanCascade(db, selectedLoan.id));
+                    setConfirmDeleteLoanId(null);
+                    setSelectedLoanId(null);
+                  }}
+                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#6A2617] text-white text-xs font-bold cursor-pointer"
+                >
+                  {lang === 'bn' ? 'হ্যাঁ, মুছুন' : 'Confirm'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteLoanId(null)}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF4E6] text-xs font-semibold cursor-pointer"
+                >
+                  {t.actions.cancel}
+                </button>
+              </div>
+            </div>
+          )}
 
           {flippedBack && loanStatement ? (
             <div className="card-physical-lifted rounded-3xl p-6 space-y-4">

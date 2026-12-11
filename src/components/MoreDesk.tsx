@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  base64ToBytes,
   decryptBackupWithPassword,
   decryptBytesWithKey,
   encryptBackupWithPassword,
@@ -22,11 +21,12 @@ import {
   uploadEncryptedBackupToDrive,
   type DriveBackupFileItem,
 } from '../core/googleDrive';
+import { clearAllLedgerData } from '../core/accounting';
 import { COPY } from '../core/i18n';
 import { getDeviceKeyBytes } from '../core/storage';
 import type { AppLanguage, EncryptedDocument, NibashDatabase } from '../core/types';
 import { DeliberateDropDeck } from './DeliberateDropDeck';
-import { Eye, FileLock2, HardDriveDownload, Lock, Trash2, UploadCloud } from 'lucide-react';
+import { Eraser, Eye, FileLock2, HardDriveDownload, ImagePlus, Lock, Trash2, UploadCloud } from 'lucide-react';
 
 interface MoreDeskProps {
   db: NibashDatabase;
@@ -34,6 +34,15 @@ interface MoreDeskProps {
   reducedMotion: boolean;
   onUpdateDb: (next: NibashDatabase) => Promise<void>;
 }
+
+const DOC_CARD_PALETTES = [
+  'card-block-amber',
+  'card-block-teal',
+  'card-block-plum',
+  'card-block-coral',
+  'card-block-emerald',
+  'card-block-indigo',
+] as const;
 
 export const MoreDesk: React.FC<MoreDeskProps> = ({
   db,
@@ -72,9 +81,11 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
   );
   const [docStatus, setDocStatus] = useState<string | null>(null);
 
-  // App PIN Lock state
+  // App PIN Lock & Reset state
   const [pinInput, setPinInput] = useState('');
   const [pinStatus, setPinStatus] = useState<string | null>(null);
+  const [confirmResetLedger, setConfirmResetLedger] = useState(false);
+  const [resetDoneMsg, setResetDoneMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = initDriveAuth(
@@ -256,24 +267,40 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
     }
   };
 
+  const handleUploadBrandLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result === 'string') {
+        await onUpdateDb({
+          ...db,
+          owner: { ...db.owner, logoDataUrl: reader.result },
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const activeDocs = db.documents.filter((d) => !d.deletedAt);
 
   return (
     <div className="space-y-8" data-testid="more-desk">
       {/* 1. Heavy Local Backup & Restore Card */}
-      <section className="card-physical-lifted rounded-3xl p-6 sm:p-8 space-y-5">
+      <section className="card-block-teal rounded-3xl p-6 sm:p-8 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-[#234C46]">
               {lang === 'bn' ? 'ভারী সুরক্ষিত কার্ড' : 'Heavy Locked Card'}
             </p>
-            <h2 className="text-2xl font-bold text-[#252A28] mt-1">
+            <h2 className="text-2xl font-bold text-[#153833] mt-1">
               {lang === 'bn' ? 'পাসওয়ার্ড ব্যাকআপ ও পুনরুদ্ধার' : 'Encrypted Backup & Restore'}
             </h2>
           </div>
-          <p className="text-sm text-[#525B57]">
+          <p className="text-sm text-[#2D4A45]">
             {lang === 'bn' ? 'শেষ ব্যাকআপ: ' : 'Last backup: '}
-            <span className="font-semibold text-[#252A28]">
+            <span className="font-semibold text-[#153833]">
               {db.owner.lastBackupAt
                 ? formatDateBn(db.owner.lastBackupAt, lang)
                 : lang === 'bn'
@@ -284,14 +311,14 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
         </div>
 
         {/* Ordinary Bengali warning printed on the card */}
-        <div className="rounded-2xl bg-[#F3F0E8] border border-[#234C46]/20 p-4 space-y-1.5 text-sm text-[#252A28]">
+        <div className="rounded-2xl bg-[#FAF4E6] border border-[#234C46]/25 p-4 space-y-1.5 text-sm text-[#252A28]">
           <p>{t.hints.backupWarning}</p>
           <p className="font-semibold">{t.hints.forgotPasswordWarning}</p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
           <div>
-            <label htmlFor="backup-pw" className="block text-sm font-medium text-[#252A28] mb-1">
+            <label htmlFor="backup-pw" className="block text-sm font-medium text-[#153833] mb-1">
               {lang === 'bn' ? 'ব্যাকআপ পাসওয়ার্ড (কমপক্ষে 6 অক্ষর)' : 'Backup Password (min 6 chars)'}
             </label>
             <input
@@ -303,14 +330,14 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                 setBackupErr(null);
               }}
               placeholder="••••••"
-              className="w-full min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-white"
+              className="w-full min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6]"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-[#252A28] mb-1">
+            <label className="block text-sm font-medium text-[#153833] mb-1">
               {lang === 'bn' ? 'ফাইল থেকে পুনরুদ্ধার (.nibash)' : 'Load Backup File (.nibash)'}
             </label>
-            <label className="min-h-[48px] px-4 rounded-xl border border-[#234C46] text-[#234C46] font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-[#F3F0E8]">
+            <label className="min-h-[48px] px-4 rounded-xl bg-[#FAF4E6] border border-[#234C46] text-[#234C46] font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-[#EFE2C6]">
               <HardDriveDownload className="w-4 h-4" />
               <span>{lang === 'bn' ? 'ব্যাকআপ ফাইল বাছুন' : 'Choose .nibash file'}</span>
               <input
@@ -377,40 +404,40 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           }}
         />
 
-        {backupMsg && <p className="text-sm font-semibold text-[#234C46]">{backupMsg}</p>}
-        {backupErr && <p className="text-sm font-semibold text-[#252A28]">{backupErr}</p>}
+        {backupMsg && <p className="text-sm font-semibold text-[#144732]">{backupMsg}</p>}
+        {backupErr && <p className="text-sm font-semibold text-[#6A2617]">{backupErr}</p>}
 
         {/* Staged Restore: Shows counts FIRST, then requires deliberate drop onto Replace */}
         {stagedEnvelope && (
           <div
             data-testid="restore-preview-card"
-            className="rounded-2xl bg-white border-2 border-[#234C46] p-5 space-y-4"
+            className="card-block-amber rounded-2xl p-5 space-y-4"
           >
-            <h3 className="text-lg font-bold text-[#252A28]">
+            <h3 className="text-lg font-bold text-[#2E2005]">
               {lang === 'bn' ? 'ব্যাকআপের ভেতরের হিসাব সংখ্যা' : 'Backup Contents Preview'}
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
-              <div className="p-3 rounded-xl bg-[#F3F0E8]">
+              <div className="p-3 rounded-xl bg-[#FAF4E6]">
                 <span className="text-[#525B57]">{t.desks.buildings}: </span>
                 <strong className="tabular-nums">{stagedEnvelope.summary.propertyCount}</strong>
               </div>
-              <div className="p-3 rounded-xl bg-[#F3F0E8]">
+              <div className="p-3 rounded-xl bg-[#FAF4E6]">
                 <span className="text-[#525B57]">{t.desks.tenants}: </span>
                 <strong className="tabular-nums">{stagedEnvelope.summary.tenantCount}</strong>
               </div>
-              <div className="p-3 rounded-xl bg-[#F3F0E8]">
+              <div className="p-3 rounded-xl bg-[#FAF4E6]">
                 <span className="text-[#525B57]">{t.moneyWords.pawna}: </span>
                 <strong className="tabular-nums">{stagedEnvelope.summary.chargeCount}</strong>
               </div>
-              <div className="p-3 rounded-xl bg-[#F3F0E8]">
+              <div className="p-3 rounded-xl bg-[#FAF4E6]">
                 <span className="text-[#525B57]">{t.moneyWords.joma}: </span>
                 <strong className="tabular-nums">{stagedEnvelope.summary.paymentCount}</strong>
               </div>
-              <div className="p-3 rounded-xl bg-[#F3F0E8]">
+              <div className="p-3 rounded-xl bg-[#FAF4E6]">
                 <span className="text-[#525B57]">{t.desks.loans}: </span>
                 <strong className="tabular-nums">{stagedEnvelope.summary.loanCount}</strong>
               </div>
-              <div className="p-3 rounded-xl bg-[#F3F0E8]">
+              <div className="p-3 rounded-xl bg-[#FAF4E6]">
                 <span className="text-[#525B57]">{lang === 'bn' ? 'নথি' : 'Docs'}: </span>
                 <strong className="tabular-nums">{stagedEnvelope.summary.documentCount}</strong>
               </div>
@@ -428,7 +455,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                   setRestoreError(null);
                 }}
                 placeholder="••••••"
-                className="w-full max-w-sm min-h-[48px] px-4 rounded-xl border border-[#234C46]/25"
+                className="w-full max-w-sm min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6]"
               />
             </div>
 
@@ -463,20 +490,20 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                 );
               }}
             />
-            {restoreError && <p className="text-sm font-semibold text-[#252A28]">{restoreError}</p>}
+            {restoreError && <p className="text-sm font-semibold text-[#6A2617]">{restoreError}</p>}
           </div>
         )}
-        {restoreSuccess && <p className="text-sm font-semibold text-[#234C46]">{restoreSuccess}</p>}
+        {restoreSuccess && <p className="text-sm font-semibold text-[#144732]">{restoreSuccess}</p>}
       </section>
 
       {/* 2. Google Drive Encrypted Backup Card */}
-      <section className="card-physical rounded-3xl p-6 sm:p-8 space-y-5" data-testid="google-drive-card">
+      <section className="card-block-indigo rounded-3xl p-6 sm:p-8 space-y-5" data-testid="google-drive-card">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-[#252A28]">
+            <h2 className="text-xl font-bold text-[#172347]">
               {lang === 'bn' ? 'গুগল ড্রাইভে এনক্রিপ্টেড ব্যাকআপ' : 'Google Drive Encrypted Backup'}
             </h2>
-            <p className="text-sm text-[#525B57] mt-1">
+            <p className="text-sm text-[#2F4580] mt-1">
               {lang === 'bn'
                 ? 'ড্রাইভে শুধু পাসওয়ার্ড-লক করা .nibash ফাইল যাবে — কোনো খোলা হিসাব বা NID নয়।'
                 : 'Only your password-encrypted .nibash archive is stored in Google Drive.'}
@@ -489,7 +516,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
               onClick={handleGoogleDriveSignIn}
               disabled={driveBusy}
               data-testid="google-signin-btn"
-              className="min-h-[48px] inline-flex items-center gap-3 px-5 py-2.5 rounded-xl bg-white border border-[#747775] text-[#1F1F1F] font-medium hover:bg-[#F8F9FA] shadow-sm cursor-pointer"
+              className="min-h-[48px] inline-flex items-center gap-3 px-5 py-2.5 rounded-xl bg-[#FAF4E6] border border-[#747775] text-[#1F1F1F] font-medium hover:bg-[#EFE2C6] shadow-sm cursor-pointer"
             >
               <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
                 <path
@@ -513,7 +540,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
             </button>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-sm text-[#234C46] font-medium">
+              <span className="text-sm text-[#172347] font-medium">
                 {driveUser?.email ?? 'Google Drive সংযুক্ত'}
               </span>
               <button
@@ -528,7 +555,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
               <button
                 type="button"
                 onClick={() => signOutGoogleDrive()}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-[#252A28]/25 text-sm font-medium cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#252A28]/25 text-sm font-medium cursor-pointer"
               >
                 {lang === 'bn' ? 'সংযোগ বিচ্ছিন্ন' : 'Sign out'}
               </button>
@@ -536,15 +563,15 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           )}
         </div>
 
-        {driveStatus && <p className="text-sm font-semibold text-[#234C46]">{driveStatus}</p>}
-        {driveError && <p className="text-sm font-semibold text-[#252A28]">{driveError}</p>}
+        {driveStatus && <p className="text-sm font-semibold text-[#144732]">{driveStatus}</p>}
+        {driveError && <p className="text-sm font-semibold text-[#6A2617]">{driveError}</p>}
 
         {driveToken && driveFiles.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
             {driveFiles.map((f) => (
               <div
                 key={f.id}
-                className="rounded-2xl bg-[#F3F0E8] border border-[#234C46]/15 p-4 flex items-center justify-between gap-3"
+                className="rounded-2xl bg-[#FAF4E6] border border-[#234C46]/20 p-4 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-[#252A28] truncate">{f.name}</p>
@@ -564,7 +591,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                     type="button"
                     aria-label={`Delete ${f.name}`}
                     onClick={() => setConfirmDeleteDriveFile(f)}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[#252A28]/20 text-[#252A28] hover:bg-white cursor-pointer"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[#252A28]/20 text-[#252A28] hover:bg-[#EFE2C6] cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -579,9 +606,9 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            className="rounded-2xl bg-white border-2 border-[#234C46] p-5 space-y-3"
+            className="card-block-coral rounded-2xl p-5 space-y-3"
           >
-            <p className="text-base font-bold text-[#252A28]">
+            <p className="text-base font-bold text-[#4C190E]">
               {lang === 'bn'
                 ? `আপনি কি নিশ্চিতভাবে গুগল ড্রাইভ থেকে "${confirmDeleteDriveFile.name}" ফাইলটি মুছে ফেলতে চান?`
                 : `Delete "${confirmDeleteDriveFile.name}" from Google Drive?`}
@@ -609,7 +636,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDeleteDriveFile(null)}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-[#252A28]/25 text-sm font-medium cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#252A28]/25 text-sm font-medium cursor-pointer"
               >
                 {t.actions.cancel}
               </button>
@@ -618,14 +645,14 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
         )}
       </section>
 
-      {/* 3. Encrypted Document Vault */}
-      <section className="card-physical rounded-3xl p-6 sm:p-8 space-y-5">
+      {/* 3. Encrypted Document Vault (Colorful Staggered Photo/Doc Cards) */}
+      <section className="card-block-amber rounded-3xl p-6 sm:p-8 space-y-5" data-testid="document-vault-section">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-[#252A28]">
-              {lang === 'bn' ? 'এনক্রিপ্টেড নথিপত্র (চুক্তিপত্র ও কাগজ)' : 'Encrypted Documents'}
+            <h2 className="text-xl font-bold text-[#2E2005]">
+              {lang === 'bn' ? 'এনক্রিপ্টেড নথিপত্র ও ফটোকার্ড' : 'Encrypted Documents & Photocards'}
             </h2>
-            <p className="text-sm text-[#525B57] mt-1">
+            <p className="text-sm text-[#5C410C] mt-1">
               {lang === 'bn'
                 ? 'ছবি বা PDF এখানে AES-256-GCM দিয়ে এনক্রিপ্টেড হয়ে থাকে — ফোনের গ্যালারি থেকে মুছলেও এখানে থাকবে।'
                 : 'Files are AES-256-GCM encrypted in app-private storage.'}
@@ -635,13 +662,13 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
           <div>
-            <label className="block text-sm font-medium mb-1">
+            <label className="block text-sm font-medium text-[#2E2005] mb-1">
               {lang === 'bn' ? 'কার নথি' : 'Related Person'}
             </label>
             <select
               value={docEntityId}
               onChange={(e) => setDocEntityId(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6]"
             >
               {db.tenants.map((ten) => (
                 <option key={ten.id} value={ten.id}>
@@ -651,13 +678,13 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1">
+            <label className="block text-sm font-medium text-[#2E2005] mb-1">
               {lang === 'bn' ? 'নথির ধরন' : 'Category'}
             </label>
             <select
               value={docCategory}
               onChange={(e) => setDocCategory(e.target.value as EncryptedDocument['category'])}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6]"
             >
               <option value="agreement">{lang === 'bn' ? 'ভাড়ার চুক্তিপত্র' : 'Agreement'}</option>
               <option value="nid">{lang === 'bn' ? 'পরিচয়পত্র (সুরক্ষিত)' : 'ID Copy'}</option>
@@ -667,53 +694,67 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           </div>
           <label className="min-h-[48px] px-4 rounded-xl bg-[#234C46] text-white font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-[#1B3C37]">
             <FileLock2 className="w-4 h-4" />
-            <span>{lang === 'bn' ? 'নথি এনক্রিপ্ট করে রাখুন' : 'Import & Encrypt File'}</span>
+            <span>{lang === 'bn' ? 'নথি / ফটোকার্ড রাখুন' : 'Import & Encrypt File'}</span>
             <input type="file" accept="image/*,application/pdf" onChange={handleImportDocument} className="sr-only" />
           </label>
         </div>
 
-        {docStatus && <p className="text-sm font-semibold text-[#234C46]">{docStatus}</p>}
+        {docStatus && <p className="text-sm font-semibold text-[#144732]">{docStatus}</p>}
 
         {activeDocs.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {activeDocs.map((doc) => {
-              const ten = db.tenants.find((x) => x.id === doc.entityId);
-              return (
-                <div key={doc.id} className="rounded-2xl bg-[#F3F0E8] p-4 space-y-2">
-                  <p className="text-xs text-[#525B57]">{ten?.fullName ?? ''}</p>
-                  <p className="text-sm font-bold text-[#252A28] truncate">{doc.displayName}</p>
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handlePreviewDoc(doc)}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#234C46]/25 text-xs font-semibold text-[#234C46] cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>{lang === 'bn' ? 'দেখুন' : 'Preview'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onUpdateDb({
-                          ...db,
-                          documents: db.documents.map((d) =>
-                            d.id === doc.id ? { ...d, deletedAt: new Date().toISOString() } : d,
-                          ),
-                        });
-                      }}
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#252A28]/20 text-xs text-[#252A28] cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'সরান' : 'Remove'}
-                    </button>
+          <div className="desk-mat-25d rounded-3xl p-4 sm:p-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {activeDocs.map((doc, idx) => {
+                const ten = db.tenants.find((x) => x.id === doc.entityId);
+                const docPalette = DOC_CARD_PALETTES[idx % DOC_CARD_PALETTES.length];
+                const staggerCls = !reducedMotion
+                  ? idx % 2 === 0
+                    ? 'sm:-translate-x-2 sm:-rotate-1'
+                    : 'sm:translate-x-2 sm:rotate-1'
+                  : '';
+                return (
+                  <div
+                    key={doc.id}
+                    data-testid={`doc-card-${doc.id}`}
+                    className={`${docPalette} ${staggerCls} rounded-2xl p-4 space-y-2 text-center transition-transform hover:scale-[1.02]`}
+                  >
+                    <p className="text-xs font-semibold text-[#3F4643]">
+                      {ten?.fullName ?? (lang === 'bn' ? 'ব্যক্তিগত নথি' : 'Document')}
+                    </p>
+                    <p className="text-sm font-bold text-[#252A28] truncate">{doc.displayName}</p>
+                    <div className="flex justify-center gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewDoc(doc)}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-xs font-semibold text-[#234C46] cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'দেখুন' : 'Preview'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onUpdateDb({
+                            ...db,
+                            documents: db.documents.map((d) =>
+                              d.id === doc.id ? { ...d, deletedAt: new Date().toISOString() } : d,
+                            ),
+                          });
+                        }}
+                        className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF4E6]/80 border border-[#252A28]/20 text-xs text-[#252A28] cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'সরান' : 'Remove'}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         )}
 
         {docPreviewUrl && (
-          <div className="rounded-2xl bg-white border-2 border-[#234C46] p-4 space-y-3">
+          <div className="card-physical-lifted rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <p className="text-sm font-bold">{docPreviewUrl.name}</p>
               <button
@@ -722,7 +763,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                   URL.revokeObjectURL(docPreviewUrl.url);
                   setDocPreviewUrl(null);
                 }}
-                className="min-h-[40px] px-3 py-1 rounded-xl border border-[#234C46]/30 text-sm cursor-pointer"
+                className="min-h-[40px] px-3 py-1 rounded-xl bg-[#FAF4E6] border border-[#234C46]/30 text-sm cursor-pointer"
               >
                 {lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
               </button>
@@ -747,15 +788,58 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
         )}
       </section>
 
-      {/* 4. Settings Card: Language, Reduced Motion, Optional App PIN */}
-      <section className="card-physical rounded-3xl p-6 sm:p-8 space-y-5">
-        <h2 className="text-xl font-bold text-[#252A28]">
-          {lang === 'bn' ? 'সেটিংস ও সহজ ব্যবহার' : 'Preferences & App Lock'}
+      {/* 4. Settings Card: Brand Logo, Language, Reduced Motion, Optional App PIN */}
+      <section className="card-block-plum rounded-3xl p-6 sm:p-8 space-y-5">
+        <h2 className="text-xl font-bold text-[#2E1A47]">
+          {lang === 'bn' ? 'সেটিংস, নিজস্ব লোগো ও সহজ ব্যবহার' : 'Preferences, Logo & App Lock'}
         </h2>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+          {/* Custom Brand Logo Slot */}
+          <div className="rounded-2xl bg-[#FAF4E6] border border-[#234C46]/15 p-4 space-y-3">
+            <p className="text-sm font-semibold text-[#252A28] flex items-center gap-2">
+              <ImagePlus className="w-4 h-4 text-[#234C46]" />
+              <span>{lang === 'bn' ? 'প্রতিষ্ঠানের লোগো' : 'Brand Logo'}</span>
+            </p>
+            <div className="flex items-center gap-3">
+              {db.owner.logoDataUrl ? (
+                <img
+                  src={db.owner.logoDataUrl}
+                  alt="Logo"
+                  className="w-11 h-11 rounded-xl object-cover border border-[#234C46]/25"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-xl border border-dashed border-[#234C46]/40 flex items-center justify-center text-[11px] text-[#525B57]">
+                  {lang === 'bn' ? 'লোগো' : 'Logo'}
+                </div>
+              )}
+              <div className="flex flex-col gap-1.5 flex-1">
+                <label className="min-h-[38px] px-3 rounded-xl bg-[#234C46] text-white text-xs font-semibold flex items-center justify-center cursor-pointer">
+                  <span>{lang === 'bn' ? 'লোগো দিন' : 'Upload Logo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadBrandLogo}
+                    className="sr-only"
+                  />
+                </label>
+                {db.owner.logoDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateDb({ ...db, owner: { ...db.owner, logoDataUrl: undefined } })
+                    }
+                    className="text-xs underline text-[#525B57] cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'লোগো সরান' : 'Clear logo'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Language Switch */}
-          <div className="rounded-2xl bg-[#F3F0E8] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#FAF4E6] border border-[#234C46]/15 p-4 space-y-3">
             <p className="text-sm font-semibold text-[#252A28]">
               {lang === 'bn' ? 'ভাষা (Language)' : 'Language'}
             </p>
@@ -769,7 +853,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                 className={`flex-1 min-h-[44px] rounded-xl font-semibold text-sm cursor-pointer ${
                   lang === 'bn'
                     ? 'bg-[#234C46] text-white'
-                    : 'bg-white border border-[#234C46]/20 text-[#252A28]'
+                    : 'bg-[#EFE2C6] border border-[#234C46]/20 text-[#252A28]'
                 }`}
               >
                 বাংলা
@@ -783,7 +867,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                 className={`flex-1 min-h-[44px] rounded-xl font-semibold text-sm cursor-pointer ${
                   lang === 'en'
                     ? 'bg-[#234C46] text-white'
-                    : 'bg-white border border-[#234C46]/20 text-[#252A28]'
+                    : 'bg-[#EFE2C6] border border-[#234C46]/20 text-[#252A28]'
                 }`}
               >
                 English
@@ -792,7 +876,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           </div>
 
           {/* Reduced Motion Mode */}
-          <div className="rounded-2xl bg-[#F3F0E8] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#FAF4E6] border border-[#234C46]/15 p-4 space-y-3">
             <p className="text-sm font-semibold text-[#252A28]">
               {lang === 'bn' ? 'কার্ড নড়াচড়া (অ্যানিমেশন)' : 'Card Physics Motion'}
             </p>
@@ -808,7 +892,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
               className={`w-full min-h-[44px] px-4 rounded-xl font-semibold text-sm cursor-pointer ${
                 reducedMotion
                   ? 'bg-[#234C46] text-white'
-                  : 'bg-white border border-[#234C46]/25 text-[#252A28]'
+                  : 'bg-[#EFE2C6] border border-[#234C46]/25 text-[#252A28]'
               }`}
             >
               {reducedMotion
@@ -822,7 +906,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           </div>
 
           {/* Optional PIN Lock */}
-          <div className="rounded-2xl bg-[#F3F0E8] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#FAF4E6] border border-[#234C46]/15 p-4 space-y-3">
             <p className="text-sm font-semibold text-[#252A28] flex items-center gap-2">
               <Lock className="w-4 h-4 text-[#234C46]" />
               <span>{lang === 'bn' ? 'ঐচ্ছিক পিন লক' : 'Optional PIN Lock'}</span>
@@ -835,7 +919,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
                 placeholder="4-6 digit PIN"
-                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-white tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FFFBF2] tabular-nums"
               />
               <button
                 type="button"
@@ -867,7 +951,80 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           </div>
         </div>
 
-        <p className="text-xs text-[#525B57]">{t.hints.offlinePrivateNote}</p>
+        <p className="text-xs text-[#432B66]">{t.hints.offlinePrivateNote}</p>
+      </section>
+
+      {/* 5. Start Empty / Wipe All Ledger Data Card */}
+      <section
+        className="card-block-coral rounded-3xl p-6 sm:p-8 space-y-4"
+        data-testid="more-reset-ledger-card"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-[#4C190E]">
+              {lang === 'bn'
+                ? 'সব তথ্য মুছে খালি খাতা শুরু করুন'
+                : 'Clear All Data & Start Empty Ledger'}
+            </h2>
+            <p className="text-sm text-[#6A2617] mt-1">
+              {lang === 'bn'
+                ? 'উদাহরণ বা বর্তমান সব বাড়ি, ইউনিট, মানুষ, পাওনা, জমা, খরচ ও লোন মুছে শূন্য (৳0) থেকে নিজের হিসাব শুরু করুন। লোগো, ভাষা ও পিন লক অক্ষত থাকবে।'
+                : 'Wipes all properties, units, people, charges, payments, expenses, and loans so you can start completely fresh.'}
+            </p>
+          </div>
+
+          {!confirmResetLedger && (
+            <button
+              type="button"
+              data-testid="more-clear-all-btn"
+              onClick={() => {
+                setConfirmResetLedger(true);
+                setResetDoneMsg(null);
+              }}
+              className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#6A2617] text-white text-sm font-semibold hover:bg-[#521C11] cursor-pointer"
+            >
+              <Eraser className="w-4 h-4" />
+              <span>{lang === 'bn' ? 'সব তথ্য মুছে খালি করুন' : 'Clear All Data'}</span>
+            </button>
+          )}
+        </div>
+
+        {confirmResetLedger && (
+          <div className="rounded-2xl bg-[#FAF4E6] border border-[#6A2617]/30 p-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm font-bold text-[#4C190E]">
+              {lang === 'bn'
+                ? 'আপনি কি নিশ্চিত? মুছে ফেললে বর্তমান সব বাড়ি, ভাড়াটিয়া, খরচ ও লোনের তথ্য খালি হয়ে যাবে।'
+                : 'Are you sure? All buildings, tenants, payments, expenses, and loans will be erased.'}
+            </p>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                data-testid="more-confirm-clear-all-btn"
+                onClick={async () => {
+                  await onUpdateDb(clearAllLedgerData(db));
+                  setConfirmResetLedger(false);
+                  setResetDoneMsg(
+                    lang === 'bn'
+                      ? 'সব তথ্য মুছে খাতা খালি করা হয়েছে। এখন শূন্য থেকে নিজের হিসাব যোগ করতে পারেন।'
+                      : 'All ledger data cleared. You now have a clean empty slate.',
+                  );
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6A2617] text-white text-sm font-semibold cursor-pointer"
+              >
+                {lang === 'bn' ? 'হ্যাঁ, সব মুছে শূন্য করুন' : 'Yes, Wipe Everything'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmResetLedger(false)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#EFE2C6] border border-[#234C46]/25 text-sm font-medium text-[#252A28] cursor-pointer"
+              >
+                {t.actions.cancel}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {resetDoneMsg && <p className="text-sm font-semibold text-[#144732]">{resetDoneMsg}</p>}
       </section>
     </div>
   );

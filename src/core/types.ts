@@ -20,6 +20,7 @@ export interface OwnerProfile {
   pinHash?: string;
   reducedMotion: boolean;
   lastBackupAt?: string;
+  logoDataUrl?: string;
   createdAt: string;
 }
 
@@ -235,7 +236,7 @@ export interface AuditLogEntry {
   ownerId: string;
   entityType: string;
   entityId: string;
-  action: 'created' | 'updated' | 'archived' | 'reversed' | 'restored';
+  action: 'created' | 'updated' | 'archived' | 'reversed' | 'restored' | 'deleted' | 'cleared_all';
   timestamp: string;
   summary: string;
 }

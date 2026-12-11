@@ -1,14 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   computeDeskAnchors,
   stepDeskPhysics,
   type CardBody,
   type DeskLayoutKind,
 } from '../physics/deskPhysics';
-import { playCardBumpTick } from '../physics/tactileAudio';
 
 export interface DeskCardDescriptor {
   id: string;
+  ariaLabel?: string;
+  testId?: string;
   render: (opts: {
     isSelected: boolean;
     isDragging: boolean;
@@ -31,6 +32,17 @@ interface CardDeskSurfaceProps {
   testId?: string;
 }
 
+function computeColsForWidth(kind: DeskLayoutKind, width: number, cardWidth: number): number {
+  const safeWidth = Math.max(260, width);
+  if (kind === 'home') {
+    return safeWidth >= 1060 ? 4 : safeWidth >= 560 ? 2 : 1;
+  }
+  if (kind === 'backup') {
+    return safeWidth >= 820 ? 2 : 1;
+  }
+  return Math.max(1, Math.min(4, Math.floor((safeWidth - 32) / (cardWidth + 28))));
+}
+
 export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
   kind,
   cards,
@@ -45,12 +57,13 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
   testId,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [deskSize, setDeskSize] = useState({ width: 960, height: 420 });
+  const [deskSize, setDeskSize] = useState({ width: 0, height: 220 });
   const bodiesRef = useRef<CardBody[]>([]);
+  const prevColsRef = useRef<number | null>(null);
   const [, setTick] = useState(0);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
-  const lastBumpSoundRef = useRef<number>(0);
 
   const dragStateRef = useRef<{
     id: string;
@@ -66,29 +79,23 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     vy: number;
   } | null>(null);
 
-  // Measure desk container
-  useEffect(() => {
+  // Measure desk container synchronously before paint so cards spawn at exact anchors
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0) {
         const ids = cards.map((c) => c.id);
-        const cols =
-          kind === 'home'
-            ? rect.width >= 960
-              ? 4
-              : rect.width >= 640
-                ? 2
-                : 1
-            : kind === 'backup'
-              ? rect.width >= 820
-                ? 2
-                : 1
-              : Math.max(1, Math.min(4, Math.floor((rect.width - 32) / (cardWidth + 24))));
+        const cols = computeColsForWidth(kind, rect.width, cardWidth);
         const rows = Math.max(1, Math.ceil(ids.length / cols));
-        const neededH = Math.max(260, rows * (cardHeight + 24) + 32);
-        setDeskSize({ width: rect.width, height: neededH });
+        const rowGap = cols === 1 ? 18 : 28;
+        const neededH = Math.max(200, rows * (cardHeight + rowGap) + 28);
+        setDeskSize((prev) =>
+          Math.abs(prev.width - rect.width) < 1 && prev.height === neededH
+            ? prev
+            : { width: rect.width, height: neededH },
+        );
       }
     };
     measure();
@@ -98,7 +105,7 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
   }, [cards.length, cardWidth, cardHeight, kind]);
 
   const startLoop = () => {
-    if (reducedMotion || rafRef.current !== null) return;
+    if (reducedMotion || rafRef.current !== null || deskSize.width <= 0) return;
     lastTimeRef.current = performance.now();
     const step = (now: number) => {
       const dt = (now - lastTimeRef.current) / 1000;
@@ -111,10 +118,6 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
         kind,
       );
       bodiesRef.current = res.bodies;
-      if (res.bumped && now - lastBumpSoundRef.current > 180) {
-        lastBumpSoundRef.current = now;
-        playCardBumpTick();
-      }
       setTick((t) => (t + 1) % 1000000);
       if (res.awake) {
         rafRef.current = requestAnimationFrame(step);
@@ -126,16 +129,28 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
   };
 
   // Recompute rest anchors when cards, size, or spreadSeed changes
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (deskSize.width <= 0) return;
     const ids = cards.map((c) => c.id);
+    const cols = computeColsForWidth(kind, deskSize.width, cardWidth);
+    const colsChanged = prevColsRef.current === null || prevColsRef.current !== cols;
+    prevColsRef.current = cols;
+
     const nextAnchors = computeDeskAnchors(ids, kind, deskSize.width, cardWidth, cardHeight);
     const prevMap = new Map(bodiesRef.current.map((b) => [b.id, b]));
+    const countChanged = prevMap.size > 0 && prevMap.size !== nextAnchors.length;
 
     bodiesRef.current = nextAnchors.map((anc) => {
       const prev = prevMap.get(anc.id);
-      if (prev && !reducedMotion) {
-        const spreadKickX = spreadSeed > 0 ? ((Math.random() - 0.5) * 140) : 0;
-        const spreadKickY = spreadSeed > 0 ? ((Math.random() - 0.5) * 90) : 0;
+      if (countChanged && !reducedMotion) {
+        return {
+          ...anc,
+          vy: prev ? -26 : -42,
+        };
+      }
+      if (prev && !reducedMotion && !colsChanged) {
+        const spreadKickX = spreadSeed > 0 ? (Math.random() - 0.5) * 140 : 0;
+        const spreadKickY = spreadSeed > 0 ? (Math.random() - 0.5) * 90 : 0;
         return {
           ...anc,
           x: prev.x,
@@ -148,7 +163,14 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     });
 
     if (!reducedMotion) {
-      startLoop();
+      const needsSettle = bodiesRef.current.some(
+        (b) => Math.hypot(b.anchorX - b.x, b.anchorY - b.y) > 1 || Math.hypot(b.vx, b.vy) > 1,
+      );
+      if (spreadSeed > 0 || needsSettle) {
+        startLoop();
+      } else {
+        setTick((t) => t + 1);
+      }
     } else {
       setTick((t) => t + 1);
     }
@@ -169,11 +191,35 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     startLoop();
   };
 
+  const nudgeNeighborsAway = (sourceId: string, impulse = 45) => {
+    if (reducedMotion) return;
+    const src = bodiesRef.current.find((b) => b.id === sourceId);
+    if (!src) return;
+    const cx = src.x + src.width / 2;
+    const cy = src.y + src.height / 2;
+    bodiesRef.current = bodiesRef.current.map((b) => {
+      if (b.id === sourceId || b.dragging) return b;
+      const bx = b.x + b.width / 2;
+      const by = b.y + b.height / 2;
+      const dx = bx - cx;
+      const dy = by - cy;
+      const dist = Math.max(40, Math.hypot(dx, dy));
+      if (dist > 380) return b;
+      const strength = (impulse * 180) / (dist * b.mass);
+      return {
+        ...b,
+        vx: b.vx + (dx / dist) * strength,
+        vy: b.vy + (dy / dist) * strength,
+      };
+    });
+    startLoop();
+  };
+
   const handlePointerDown = (id: string, e: React.PointerEvent<HTMLDivElement>) => {
     if (reducedMotion) return;
-    // Do not hijack clicks on inner interactive buttons/inputs
+    // Only skip interactive inputs/nested explicit sub-buttons
     const target = e.target as HTMLElement;
-    if (target.closest('button, input, select, textarea, a')) {
+    if (target.closest('input, select, textarea, a, [data-nested-action="true"]')) {
       return;
     }
 
@@ -198,6 +244,8 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     bodiesRef.current = bodiesRef.current.map((b) =>
       b.id === id ? { ...b, dragging: true, vx: 0, vy: 0 } : b,
     );
+    // Slight push to neighbors when grabbing a card
+    nudgeNeighborsAway(id, 20);
     startLoop();
   };
 
@@ -232,7 +280,7 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
-      // Ignore if not captured
+      // Ignore
     }
 
     const speed = Math.hypot(ds.vx, ds.vy);
@@ -243,8 +291,8 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
         ? {
             ...b,
             dragging: false,
-            vx: Math.max(-450, Math.min(450, ds.vx * 0.25)),
-            vy: Math.max(-450, Math.min(450, ds.vy * 0.25)),
+            vx: Math.max(-380, Math.min(380, ds.vx * 0.25)),
+            vy: Math.max(-380, Math.min(380, ds.vy * 0.25)),
           }
         : b,
     );
@@ -252,13 +300,15 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     if (ds.moved) {
       onCardDrop?.(id, e.clientX, e.clientY, speed);
     } else {
+      // Small tactile tap push + open/select
+      nudgeCard(id, 0, -22);
+      nudgeNeighborsAway(id, 22);
       onCardSelect?.(id);
     }
     startLoop();
   };
 
   if (reducedMotion) {
-    // Calm, zero-physics stack/grid preserving 100% of actions and accessibility
     return (
       <div
         ref={containerRef}
@@ -271,11 +321,21 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
           return (
             <div
               key={card.id}
+              role="button"
+              tabIndex={0}
+              aria-label={card.ariaLabel}
+              data-testid={card.testId}
               onClick={(e) => {
-                if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return;
+                if ((e.target as HTMLElement).closest('input, select, textarea, a, [data-nested-action="true"]')) return;
                 onCardSelect?.(card.id);
               }}
-              className="transition-opacity duration-150 opacity-100"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onCardSelect?.(card.id);
+                }
+              }}
+              className="transition-opacity duration-150 opacity-100 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#234C46] rounded-2xl"
             >
               {card.render({
                 isSelected,
@@ -304,27 +364,52 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
         const body = bodiesRef.current.find((b) => b.id === card.id);
         const x = body?.x ?? 16;
         const y = body?.y ?? 16;
-        const tilt = body?.tiltDeg ?? 0;
+        const tiltZ = body?.tiltZ ?? 0;
+        const tiltY = body?.tiltY ?? 0;
+        const tiltX = body?.tiltX ?? 2.5;
         const isDragging = body?.dragging ?? false;
+        const isHovered = hoveredId === card.id;
         const isSelected = selectedId === card.id;
         const isDimmed = Boolean(anyDragging && !isDragging);
-        const scale = isDragging ? 1.04 : isSelected ? 1.02 : 1 + ((body?.depth ?? 1) - 1) * 0.012;
+        const scale = isDragging
+          ? 1.05
+          : isHovered
+            ? 1.025
+            : isSelected
+              ? 1.015
+              : 1 + ((body?.depth ?? 1) - 1) * 0.012;
+        const liftY = isHovered && !isDragging ? -4 : 0;
 
         return (
           <div
             key={card.id}
+            role="button"
+            tabIndex={0}
+            aria-label={card.ariaLabel}
+            data-testid={card.testId}
+            onPointerEnter={() => setHoveredId(card.id)}
+            onPointerLeave={() => setHoveredId((prev) => (prev === card.id ? null : prev))}
             onPointerDown={(e) => handlePointerDown(card.id, e)}
             onPointerMove={(e) => handlePointerMove(card.id, e)}
             onPointerUp={(e) => handlePointerUp(card.id, e)}
             onPointerCancel={(e) => handlePointerUp(card.id, e)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                nudgeCard(card.id, 0, -32);
+                onCardSelect?.(card.id);
+              }
+            }}
             style={{
               width: `${cardWidth}px`,
               minHeight: `${cardHeight}px`,
-              transform: `translate3d(${x}px, ${y}px, 0) rotate(${tilt}deg) scale(${scale})`,
-              zIndex: isDragging ? 40 : isSelected ? 30 : 10,
+              transform: `perspective(950px) translate3d(${x}px, ${y + liftY}px, 0) rotateX(${
+                isHovered && !isDragging ? 5 : tiltX
+              }deg) rotateY(${tiltY}deg) rotateZ(${tiltZ}deg) scale(${scale})`,
+              zIndex: isDragging ? 40 : isHovered ? 35 : isSelected ? 30 : 10,
               touchAction: 'none',
             }}
-            className={`absolute top-0 left-0 cursor-grab active:cursor-grabbing transition-opacity duration-150 ${
+            className={`absolute top-0 left-0 cursor-grab active:cursor-grabbing transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-[#234C46] rounded-2xl ${
               isDimmed ? 'opacity-55' : 'opacity-100'
             }`}
           >

@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   applyAdvanceToCharge,
+  deleteChargeCascade,
+  deleteTenantCascade,
   getChargePaidPaisa,
   getChargeRemainingPaisa,
   getTenantAdvancePaisa,
@@ -10,7 +12,7 @@ import {
   recordSecurityDeposit,
   reversePayment,
 } from '../core/accounting';
-import { decryptBytesWithKey, base64ToBytes } from '../core/crypto';
+import { decryptBytesWithKey } from '../core/crypto';
 import {
   formatDateBn,
   formatDueDay,
@@ -20,11 +22,16 @@ import {
   todayIsoDhaka,
 } from '../core/format';
 import { COPY, METHOD_LABELS } from '../core/i18n';
-import { exportStatementPdf, exportStatementPng, type StatementCardData, type StatementLine } from '../core/statementExport';
+import {
+  exportStatementPdf,
+  exportStatementPng,
+  type StatementCardData,
+  type StatementLine,
+} from '../core/statementExport';
 import { getDeviceKeyBytes } from '../core/storage';
 import type { AppLanguage, Charge, NibashDatabase, PaymentMethod, Tenant } from '../core/types';
 import { DeliberateDropDeck } from './DeliberateDropDeck';
-import { ArrowLeft, Eye, EyeOff, FileDown, ImageDown, RotateCw } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, FileDown, ImageDown, RotateCw, Trash2 } from 'lucide-react';
 
 interface TenantPaymentDeskProps {
   db: NibashDatabase;
@@ -35,6 +42,14 @@ interface TenantPaymentDeskProps {
   onBack: () => void;
   onAddOpeningArrears: (tenantId: string, amountPaisa: number, label: string) => Promise<void>;
 }
+
+const CHARGE_PALETTES = [
+  'card-block-amber',
+  'card-block-coral',
+  'card-block-teal',
+  'card-block-indigo',
+  'card-block-plum',
+] as const;
 
 export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
   db,
@@ -101,8 +116,10 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
   const [openingAmountStr, setOpeningAmountStr] = useState('');
   const [openingNote, setOpeningNote] = useState('খাতার পুরনো বকেয়া');
 
-  // Reversal state
+  // Reversal & Delete state
   const [reversingPaymentId, setReversingPaymentId] = useState<string | null>(null);
+  const [confirmDeleteTenant, setConfirmDeleteTenant] = useState(false);
+  const [confirmDeleteChargeId, setConfirmDeleteChargeId] = useState<string | null>(null);
 
   const totalBakiPaisa = getTenantBakiPaisa(db, tenant.id);
   const advancePaisa = getTenantAdvancePaisa(db, tenant.id);
@@ -222,29 +239,100 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
     setShowNid(true);
   };
 
+  const heroStatusLabel =
+    totalBakiPaisa > 0
+      ? t.moneyWords.baki
+      : advancePaisa > 0 && !lease
+        ? t.moneyWords.ogrim
+        : lease
+          ? t.moneyWords.jomaHoyeche
+          : lang === 'bn'
+            ? 'ব্যক্তিগত হিসাব'
+            : 'Personal';
+
+  const heroAmountText =
+    totalBakiPaisa > 0
+      ? formatTaka(totalBakiPaisa)
+      : advancePaisa > 0 && !lease
+        ? formatTaka(advancePaisa)
+        : formatTaka(lease?.monthlyRentPaisa ?? 0);
+
   return (
     <div className="space-y-6" data-testid="tenant-payment-desk">
       {/* Top Bar Back & Flip */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="desk-header-plaque rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-4">
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#234C46]/20 text-[#252A28] font-medium hover:border-[#234C46] transition-colors cursor-pointer"
+          className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-[#252A28] font-medium hover:border-[#234C46] transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{t.desks.tenants}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setFlipped((f) => !f)}
-          data-testid="flip-statement-btn"
-          className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] transition-colors cursor-pointer"
-        >
-          <RotateCw className="w-4 h-4" />
-          <span>{flipped ? t.actions.flipToFront : t.actions.flipToStatement}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setFlipped((f) => !f)}
+            data-testid="flip-statement-btn"
+            className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] transition-colors cursor-pointer"
+          >
+            <RotateCw className="w-4 h-4" />
+            <span>{flipped ? t.actions.flipToFront : t.actions.flipToStatement}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="delete-tenant-detail-btn"
+            onClick={() => setConfirmDeleteTenant((v) => !v)}
+            className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#6A2617]/35 text-sm font-semibold text-[#6A2617] hover:bg-[#F5E1D9] transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>{lang === 'bn' ? 'মানুষ মুছুন' : 'Delete Person'}</span>
+          </button>
+        </div>
       </div>
+
+      {confirmDeleteTenant && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="card-block-coral rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <p className="text-base font-bold text-[#4C190E]">
+              {lang === 'bn'
+                ? `"${tenant.fullName}" ও তাঁর সব ভাড়া-পাওনা মুছে ফেলবেন?`
+                : `Delete "${tenant.fullName}" and all their ledger records?`}
+            </p>
+            <p className="text-xs text-[#6A2617]">
+              {lang === 'bn'
+                ? 'কোনো ইউনিট থাকলে তা আবার খালি হিসেবে দেখাবে।'
+                : 'Any occupied unit will be marked vacant again.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              data-testid="confirm-delete-tenant-detail-yes"
+              onClick={async () => {
+                await onUpdateDb(deleteTenantCascade(db, tenant.id));
+                onBack();
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6A2617] text-white text-sm font-semibold cursor-pointer"
+            >
+              {lang === 'bn' ? 'হ্যাঁ, মুছে ফেলুন' : 'Yes, Delete'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteTenant(false)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-sm font-medium text-[#252A28] cursor-pointer"
+            >
+              {t.actions.cancel}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Flippable Tenant Card (Front = Profile & Summary; Back = Shareable Statement) */}
       <div className="perspective-1200">
@@ -255,37 +343,38 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
         >
           {(!flipped || !reducedMotion) && (
             <div
-              className={`card-physical-lifted rounded-3xl p-6 sm:p-8 backface-hidden ${
+              className={`card-block-teal rounded-3xl p-6 sm:p-8 backface-hidden ${
                 flipped ? 'hidden' : 'block'
               }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <p className="text-sm text-[#525B57]">
-                    {property ? `${property.name} · ` : ''}
-                    {unit ? `${unit.unitCode} (${unit.floorLabel})` : ''}
+                  <p className="text-sm text-[#31504A] font-medium">
+                    {property && unit
+                      ? `${property.name} · ${unit.unitCode} (${unit.floorLabel})`
+                      : lang === 'bn'
+                        ? 'ইউনিট ছাড়া যুক্ত মানুষ'
+                        : 'Person without assigned unit'}
                     {lease ? ` · ${formatDueDay(lease.rentDueDay, lang)}` : ''}
                   </p>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-[#252A28] mt-1">
+                  <h2 className="text-2xl sm:text-3xl font-bold text-[#153833] mt-1">
                     {tenant.fullName}
                   </h2>
-                  <p className="text-base text-[#525B57] mt-1 tabular-nums">
+                  <p className="text-base text-[#2D4A45] mt-1 tabular-nums">
                     {tenant.phone}
                     {tenant.occupation ? ` · ${tenant.occupation}` : ''}
                   </p>
                 </div>
 
-                <div className="text-right">
-                  <p className="text-sm font-medium text-[#525B57]">
-                    {totalBakiPaisa > 0 ? t.moneyWords.baki : t.moneyWords.jomaHoyeche}
-                  </p>
+                <div className="text-center sm:text-right">
+                  <p className="text-sm font-semibold text-[#234C46]">{heroStatusLabel}</p>
                   <p
                     className={`text-3xl font-bold tabular-nums mt-0.5 ${
-                      totalBakiPaisa > 0 ? 'text-[#252A28]' : 'text-[#234C46]'
+                      totalBakiPaisa > 0 ? 'text-[#6A2617]' : 'text-[#144732]'
                     }`}
                     data-testid="tenant-total-baki"
                   >
-                    {totalBakiPaisa > 0 ? formatTaka(totalBakiPaisa) : formatTaka(lease?.monthlyRentPaisa ?? 0)}
+                    {heroAmountText}
                   </p>
                 </div>
               </div>
@@ -293,27 +382,29 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
               {/* Separate Advance & Deposit Cards */}
               <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {advancePaisa > 0 && (
-                  <div className="rounded-2xl bg-[#F3F0E8] border border-[#234C46]/20 p-4 flex items-center justify-between">
+                  <div className="card-block-amber rounded-2xl p-4 flex items-center justify-between">
                     <div>
-                      <p className="text-sm font-semibold text-[#234C46]">{t.moneyWords.ogrim}</p>
-                      <p className="text-xs text-[#525B57]">
-                        {lang === 'bn' ? 'ভাড়া আয় নয় · পরবর্তী ভাড়ায় ব্যবহারযোগ্য' : 'Advance credit'}
+                      <p className="text-sm font-semibold text-[#5C410C]">{t.moneyWords.ogrim}</p>
+                      <p className="text-xs text-[#6B4E15]">
+                        {lang === 'bn'
+                          ? 'প্রিপেইড অগ্রিম · পরবর্তী ভাড়ায় স্বয়ংক্রিয়ভাবে ব্যবহৃত হবে'
+                          : 'Advance credit'}
                       </p>
                     </div>
-                    <p className="text-xl font-bold text-[#252A28] tabular-nums">
+                    <p className="text-xl font-bold text-[#2E2005] tabular-nums">
                       {formatTaka(advancePaisa)}
                     </p>
                   </div>
                 )}
 
-                <div className="rounded-2xl bg-[#F3F0E8] border border-[#234C46]/20 p-4 flex items-center justify-between">
+                <div className="card-block-indigo rounded-2xl p-4 flex items-center justify-between">
                   <div>
-                    <p className="text-sm font-semibold text-[#234C46]">{t.moneyWords.jamanot}</p>
-                    <p className="text-xs text-[#525B57]">
+                    <p className="text-sm font-semibold text-[#223466]">{t.moneyWords.jamanot}</p>
+                    <p className="text-xs text-[#2F4580]">
                       {lang === 'bn' ? 'আলাদা জামানত কার্ড · ভাড়া বা অগ্রিম নয়' : 'Separate security deposit'}
                     </p>
                   </div>
-                  <p className="text-xl font-bold text-[#252A28] tabular-nums" data-testid="tenant-total-deposit">
+                  <p className="text-xl font-bold text-[#172347] tabular-nums" data-testid="tenant-total-deposit">
                     {formatTaka(depositPaisa)}
                   </p>
                 </div>
@@ -321,17 +412,17 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
 
               {/* Explicit Masked NID Reveal (never on statement back) */}
               {(tenant.nidMasked || tenant.nidEncrypted) && (
-                <div className="mt-5 pt-4 border-t border-[#252A28]/10 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-sm text-[#525B57]">
+                <div className="mt-5 pt-4 border-t border-[#234C46]/15 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-sm text-[#2D4A45]">
                     <span>NID: </span>
-                    <span className="font-mono text-[#252A28]">
+                    <span className="font-mono text-[#153833]">
                       {showNid ? revealedNid : tenant.nidMasked}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={handleToggleNid}
-                    className="min-h-[44px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#234C46]/25 text-sm font-medium text-[#234C46] hover:bg-[#F3F0E8] cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-sm font-medium text-[#234C46] hover:border-[#234C46] cursor-pointer"
                   >
                     {showNid ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     <span>{showNid ? t.actions.hideNid : t.actions.revealNid}</span>
@@ -341,11 +432,11 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
             </div>
           )}
 
-          {/* Card Back: Calm Statement Page (No NID, no internal IDs) */}
+          {/* Card Back: Calm Warm Parchment Statement Page (No NID, no internal IDs) */}
           {flipped && (
             <div
               data-testid="tenant-statement-back"
-              className={`card-physical-lifted rounded-3xl p-6 sm:p-8 bg-white ${
+              className={`card-physical-lifted rounded-3xl p-6 sm:p-8 ${
                 !reducedMotion ? 'rotate-y-180' : ''
               }`}
             >
@@ -384,7 +475,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                 ))}
               </div>
 
-              <div className="mt-5 rounded-2xl bg-[#F3F0E8] p-4">
+              <div className="mt-5 rounded-2xl bg-[#E8DEC7] border border-[#234C46]/15 p-4">
                 <p className="text-base font-semibold text-[#252A28]">
                   {statementData.closingSentence}
                 </p>
@@ -402,7 +493,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                 <button
                   type="button"
                   onClick={() => exportStatementPdf(statementData)}
-                  className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[#234C46] text-[#234C46] font-semibold hover:bg-[#F3F0E8] cursor-pointer"
+                  className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FAF4E6] border border-[#234C46] text-[#234C46] font-semibold hover:bg-[#EFE2C6] cursor-pointer"
                 >
                   <FileDown className="w-4 h-4" />
                   <span>{t.actions.downloadPdf}</span>
@@ -415,7 +506,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
 
       {/* Felt Desk: Charge Cards + Deliberate জমা Drop */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="desk-header-plaque rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-xl font-bold text-[#252A28]">
             {lang === 'bn' ? 'পাওনা ও জমা কার্ডের ডেস্ক' : 'Charges & Payment Desk'}
           </h3>
@@ -424,7 +515,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
             <button
               type="button"
               onClick={() => setShowOpeningForm((v) => !v)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#234C46]/30 bg-white text-sm font-semibold text-[#234C46] hover:border-[#234C46] cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#234C46]/30 bg-[#FAF4E6] text-sm font-semibold text-[#234C46] hover:border-[#234C46] cursor-pointer"
             >
               {t.actions.addOpeningArrears}
             </button>
@@ -441,7 +532,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
               setOpeningAmountStr('');
               setShowOpeningForm(false);
             }}
-            className="card-physical rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end"
+            className="card-block-amber rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end"
           >
             <div>
               <label className="block text-sm font-medium text-[#252A28] mb-1">
@@ -451,7 +542,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                 type="text"
                 value={openingNote}
                 onChange={(e) => setOpeningNote(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28]"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] text-[#252A28]"
               />
             </div>
             <div>
@@ -465,7 +556,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                 value={openingAmountStr}
                 onChange={(e) => setOpeningAmountStr(e.target.value)}
                 placeholder="6500"
-                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28] tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] text-[#252A28] tabular-nums"
               />
             </div>
             <button
@@ -477,62 +568,74 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
           </form>
         )}
 
-        {/* Row of Dealt Charge Cards */}
+        {/* Row of Colorful Dealt Charge Cards */}
         {tenantCharges.length === 0 ? (
-          <div className="card-physical rounded-2xl p-6 text-center text-[#525B57]">
+          <div className="card-block-amber rounded-2xl p-6 text-center text-[#5C410C] font-medium">
             {t.empty.charges}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {tenantCharges.map((chg) => {
-              const remaining = getChargeRemainingPaisa(db, chg.id);
-              const isSelected = activeCharge?.id === chg.id;
-              const statusWord =
-                remaining === 0
-                  ? t.moneyWords.jomaHoyeche
-                  : remaining < chg.amountPaisa
-                    ? t.moneyWords.angshik
-                    : t.moneyWords.baki;
-              const titleText =
-                chg.chargeType === 'opening_arrears'
-                  ? chg.label || t.actions.addOpeningArrears
-                  : formatMonthPeriod(chg.periodStart, lang);
+          <div className="desk-mat-25d rounded-3xl p-4 sm:p-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {tenantCharges.map((chg, idx) => {
+                const remaining = getChargeRemainingPaisa(db, chg.id);
+                const isSelected = activeCharge?.id === chg.id;
+                const statusWord =
+                  remaining === 0
+                    ? t.moneyWords.jomaHoyeche
+                    : remaining < chg.amountPaisa
+                      ? t.moneyWords.angshik
+                      : t.moneyWords.baki;
+                const titleText =
+                  chg.chargeType === 'opening_arrears'
+                    ? chg.label || t.actions.addOpeningArrears
+                    : formatMonthPeriod(chg.periodStart, lang);
+                const paletteCls =
+                  remaining === 0
+                    ? 'card-block-emerald'
+                    : CHARGE_PALETTES[idx % CHARGE_PALETTES.length];
+                const staggerCls = !reducedMotion
+                  ? idx % 2 === 0
+                    ? 'sm:-translate-x-1 sm:-rotate-1'
+                    : 'sm:translate-x-1 sm:rotate-1'
+                  : '';
 
-              return (
-                <button
-                  key={chg.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedChargeId(chg.id);
-                    if (remaining > 0) {
-                      setJomaInput(String(Math.floor(remaining / 100)));
-                    }
-                  }}
-                  className={`text-left rounded-2xl p-5 transition-all cursor-pointer ${
-                    isSelected ? 'card-physical-lifted' : 'card-physical hover:border-[#234C46]/40'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#234C46]">{titleText}</span>
-                    <span className="text-sm font-medium text-[#252A28]">{statusWord}</span>
-                  </div>
-                  <p className="text-2xl font-bold text-[#252A28] tabular-nums mt-2">
-                    {remaining > 0 ? formatTaka(remaining) : formatTaka(chg.amountPaisa)}
-                  </p>
-                  <p className="text-xs text-[#525B57] mt-1 tabular-nums">
-                    {t.moneyWords.pawna}: {formatTaka(chg.amountPaisa)} ·{' '}
-                    {formatDateBn(chg.dueDate, lang)}
-                  </p>
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    key={chg.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedChargeId(chg.id);
+                      if (remaining > 0) {
+                        setJomaInput(String(Math.floor(remaining / 100)));
+                      }
+                    }}
+                    className={`text-center rounded-2xl p-5 transition-all cursor-pointer ${paletteCls} ${staggerCls} ${
+                      isSelected ? 'ring-2 ring-[#234C46] scale-[1.02]' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-2 text-xs font-semibold">
+                      <span className="text-[#234C46]">{titleText}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[#252A28]">{statusWord}</span>
+                    </div>
+                    <p className="text-2xl font-bold text-[#252A28] tabular-nums mt-2">
+                      {remaining > 0 ? formatTaka(remaining) : formatTaka(chg.amountPaisa)}
+                    </p>
+                    <p className="text-xs text-[#434B48] mt-1 tabular-nums">
+                      {t.moneyWords.pawna}: {formatTaka(chg.amountPaisa)} ·{' '}
+                      {formatDateBn(chg.dueDate, lang)}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* Apply Advance button if tenant has অগ্রিম and an open charge */}
         {advancePaisa > 0 && activeCharge && getChargeRemainingPaisa(db, activeCharge.id) > 0 && (
-          <div className="card-physical rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-base text-[#252A28]">
+          <div className="card-block-amber rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-base font-medium text-[#2E2005]">
               {lang === 'bn'
                 ? `${formatTaka(advancePaisa)} অগ্রিম জমা আছে — এই পাওনায় সমন্বয় করবেন?`
                 : `${formatTaka(advancePaisa)} advance available to apply to this charge.`}
@@ -560,7 +663,60 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
         {/* Payment Inputs + Deliberate জমা Drop Zone */}
         {activeCharge && (
           <div className="space-y-4">
-            <div className="card-physical rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="glass-plaque-ios rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-bold text-[#153833]">
+                {lang === 'bn'
+                  ? `নির্বাচিত পাওনা: ${chargePeriodLabel} (${formatTaka(activeCharge.amountPaisa)})`
+                  : `Selected Charge: ${chargePeriodLabel} (${formatTaka(activeCharge.amountPaisa)})`}
+              </p>
+              <button
+                type="button"
+                data-testid="delete-active-charge-btn"
+                onClick={() =>
+                  setConfirmDeleteChargeId(
+                    confirmDeleteChargeId === activeCharge.id ? null : activeCharge.id,
+                  )
+                }
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#6A2617]/35 text-xs font-semibold text-[#6A2617] hover:bg-[#F5E1D9] cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'এই পাওনা মুছুন' : 'Delete Charge'}</span>
+              </button>
+            </div>
+
+            {confirmDeleteChargeId === activeCharge.id && (
+              <div className="card-block-coral rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-bold text-[#4C190E]">
+                  {lang === 'bn'
+                    ? `${chargePeriodLabel}-এর পাওনা কার্ডটি কি মুছে ফেলবেন?`
+                    : `Delete charge "${chargePeriodLabel}"?`}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="confirm-delete-charge-yes"
+                    onClick={async () => {
+                      const next = deleteChargeCascade(db, activeCharge.id);
+                      setConfirmDeleteChargeId(null);
+                      setSelectedChargeId('');
+                      await onUpdateDb(next);
+                    }}
+                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#6A2617] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'হ্যাঁ, মুছুন' : 'Confirm Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteChargeId(null)}
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-xs font-medium text-[#252A28] cursor-pointer"
+                  >
+                    {t.actions.cancel}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="card-block-plum rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label htmlFor="joma-amount-input" className="block text-sm font-medium text-[#252A28] mb-1">
                   {lang === 'bn' ? 'জমা পরিমাণ (৳)' : 'Payment Amount (৳)'}
@@ -571,7 +727,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                   min="1"
                   value={jomaInput}
                   onChange={(e) => setJomaInput(e.target.value)}
-                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-xl font-bold text-[#252A28] tabular-nums"
+                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] text-xl font-bold text-[#252A28] tabular-nums"
                 />
               </div>
 
@@ -583,7 +739,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                   id="joma-method-select"
                   value={method}
                   onChange={(e) => setMethod(e.target.value as PaymentMethod)}
-                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28]"
+                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] text-[#252A28]"
                 >
                   {Object.entries(METHOD_LABELS[lang]).map(([k, label]) => (
                     <option key={k} value={k}>
@@ -603,7 +759,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
                   placeholder={lang === 'bn' ? 'যেমন: রসিদ নং' : 'Receipt no.'}
-                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28]"
+                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] text-[#252A28]"
                 />
               </div>
             </div>
@@ -659,9 +815,9 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
             {lastReceiptMsg && (
               <div
                 data-testid="payment-committed-receipt"
-                className="rounded-2xl bg-white border-2 border-[#234C46] p-4 flex flex-wrap items-center justify-between gap-3"
+                className="card-block-emerald rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
               >
-                <p className="text-base font-semibold text-[#234C46]">{lastReceiptMsg}</p>
+                <p className="text-base font-semibold text-[#144732]">{lastReceiptMsg}</p>
                 <button
                   type="button"
                   onClick={() => setFlipped(true)}
@@ -677,23 +833,25 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
 
       {/* Separate Security Deposit (জামানত) Drop Zone */}
       {lease && (
-        <section className="space-y-3 pt-4 border-t border-[#234C46]/15">
-          <h3 className="text-lg font-bold text-[#252A28]">
-            {t.moneyWords.jamanot} ({lang === 'bn' ? 'ভাড়ার হিসাব থেকে আলাদা' : 'Separate from Rent'})
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <section className="space-y-4 pt-4">
+          <div className="desk-header-plaque rounded-2xl px-5 py-3">
+            <h3 className="text-lg font-bold text-[#252A28]">
+              {t.moneyWords.jamanot} ({lang === 'bn' ? 'ভাড়ার হিসাব থেকে আলাদা' : 'Separate from Rent'})
+            </h3>
+          </div>
+          <div className="card-block-indigo rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <input
               type="number"
               min="1"
               value={depositInput}
               onChange={(e) => setDepositInput(e.target.value)}
               placeholder={lang === 'bn' ? 'জামানতের পরিমাণ (৳)' : 'Deposit amount (৳)'}
-              className="min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-white text-lg font-semibold text-[#252A28] tabular-nums"
+              className="min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] text-lg font-semibold text-[#252A28] tabular-nums"
             />
             <select
               value={depositMethod}
               onChange={(e) => setDepositMethod(e.target.value as PaymentMethod)}
-              className="min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-white text-[#252A28]"
+              className="min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-[#FAF4E6] text-[#252A28]"
             >
               {Object.entries(METHOD_LABELS[lang]).map(([k, label]) => (
                 <option key={k} value={k}>
@@ -743,33 +901,45 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
 
       {/* Posted Payments & Deliberate Reversal (ফেরত) */}
       {tenantPayments.length > 0 && (
-        <section className="space-y-3 pt-4 border-t border-[#234C46]/15">
-          <h3 className="text-lg font-bold text-[#252A28]">
-            {lang === 'bn' ? 'পূর্বের জমা কার্ডসমূহ' : 'Posted Payment Cards'}
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {tenantPayments.map((pay) => {
+        <section className="space-y-4 pt-4">
+          <div className="desk-header-plaque rounded-2xl px-5 py-3">
+            <h3 className="text-lg font-bold text-[#252A28]">
+              {lang === 'bn' ? 'পূর্বের জমা কার্ডসমূহ' : 'Posted Payment Cards'}
+            </h3>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {tenantPayments.map((pay, idx) => {
               const isReversed = pay.status === 'reversed';
               const isSelectedForReversal = reversingPaymentId === pay.id;
+              const payColor = isReversed
+                ? 'card-block-coral'
+                : idx % 2 === 0
+                  ? 'card-block-emerald'
+                  : 'card-block-teal';
+              const staggerCls = !reducedMotion
+                ? idx % 2 === 0
+                  ? 'sm:-translate-x-1 sm:-rotate-1'
+                  : 'sm:translate-x-1 sm:rotate-1'
+                : '';
+
               return (
                 <div
                   key={pay.id}
-                  className={`card-physical rounded-2xl p-4 space-y-2 ${
-                    isReversed ? 'opacity-65' : ''
+                  className={`${payColor} ${staggerCls} rounded-2xl p-4 space-y-2 text-center ${
+                    isReversed ? 'opacity-75' : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#234C46]">
+                  <div className="flex items-center justify-center gap-2 text-xs">
+                    <span className="font-semibold text-[#234C46]">
                       {isReversed ? t.moneyWords.ferot : t.moneyWords.jomaHoyeche}
                     </span>
-                    <span className="text-xs text-[#525B57]">
-                      {formatDateBn(pay.paymentDate, lang)}
-                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#434B48]">{formatDateBn(pay.paymentDate, lang)}</span>
                   </div>
                   <p className="text-xl font-bold text-[#252A28] tabular-nums">
                     {formatTaka(pay.amountPaisa)}
                   </p>
-                  <p className="text-xs text-[#525B57]">
+                  <p className="text-xs text-[#434B48]">
                     {METHOD_LABELS[lang][pay.method]}
                     {pay.reference ? ` · ${pay.reference}` : ''}
                   </p>
@@ -779,7 +949,7 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
                       onClick={() =>
                         setReversingPaymentId(isSelectedForReversal ? null : pay.id)
                       }
-                      className="min-h-[44px] w-full mt-2 px-3 py-1.5 rounded-xl border border-[#234C46]/30 text-sm font-semibold text-[#252A28] hover:bg-[#F3F0E8] cursor-pointer"
+                      className="min-h-[44px] w-full mt-2 px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/30 text-sm font-semibold text-[#252A28] hover:border-[#234C46] cursor-pointer"
                     >
                       {isSelectedForReversal
                         ? t.actions.cancel

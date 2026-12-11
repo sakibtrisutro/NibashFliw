@@ -220,3 +220,90 @@ test('10. Missed drop outside zone or fast flick commits nothing; Western digits
   assert.equal(formatDateBn('2026-12-15', 'bn'), '15 ডিসেম্বর 2026');
   assert.equal(formatDueDay(5, 'bn'), 'প্রতি মাসের 5 তারিখ');
 });
+
+import {
+  addTenantPrepaidOnboarding,
+  clearAllLedgerData,
+  computeHomeTotalsForMonth,
+  deleteExpense,
+  deleteLoanCascade,
+  deletePropertyCascade,
+  deleteTenantCascade,
+} from './accounting';
+
+test('11. Bangladesh prepaid onboarding: optional rent works and upfront অগ্রিম auto-adjusts prepaid rent', () => {
+  const db0 = createSeedDatabase();
+
+  // Case A: Person added without monthly rent (optional rent)
+  const resNoRent = addTenantPrepaidOnboarding(db0, {
+    fullName: 'সাব্বির হোসেন',
+    phone: '01700000001',
+    advancePaisa: 500000,
+    yearMonth: '2026-12',
+    todayIso: '2026-12-11',
+  });
+  assert.equal(getTenantAdvancePaisa(resNoRent.db, resNoRent.tenant.id), 500000);
+  assert.equal(getTenantBakiPaisa(resNoRent.db, resNoRent.tenant.id), 0);
+
+  // Case B: Prepaid tenant with 2 months অগ্রিম (৳30,000) and ৳15,000 monthly rent
+  const resPrepaid = addTenantPrepaidOnboarding(resNoRent.db, {
+    fullName: 'তাহমিদ করিম',
+    phone: '01700000002',
+    unitId: 'unit_4',
+    monthlyRentPaisa: 1500000,
+    advancePaisa: 3000000,
+    prepaidFirstMonth: true,
+    yearMonth: '2026-12',
+    todayIso: '2026-12-11',
+  });
+
+  // 1st month prepaid ৳15,000 is auto-covered from অগ্রিম; ৳15,000 remains in অগ্রিম and ৳0 বাকি
+  assert.equal(getTenantBakiPaisa(resPrepaid.db, resPrepaid.tenant.id), 0);
+  assert.equal(getTenantAdvancePaisa(resPrepaid.db, resPrepaid.tenant.id), 1500000);
+
+  // Next month (2027-01) auto-consumes remaining ৳15,000 অগ্রিম
+  const nextMonth = generateMonthlyRentCharges(resPrepaid.db, '2027-01', '2027-01-01');
+  assert.equal(getTenantBakiPaisa(nextMonth.db, resPrepaid.tenant.id), 0);
+  assert.equal(getTenantAdvancePaisa(nextMonth.db, resPrepaid.tenant.id), 0);
+});
+
+test('12. Monthly summary, cascade deletes (building/tenant/expense/loan), and clearAllLedgerData work cleanly', () => {
+  const db0 = createSeedDatabase();
+
+  // Monthly summary isolates charges & expenses in 2026-12
+  const monthSummary = computeHomeTotalsForMonth(db0, '2026-12');
+  assert.ok(monthSummary.pawnaPaisa > 0);
+  assert.equal(computeHomeTotalsForMonth(db0, '2099-01').pawnaPaisa, 0);
+
+  // Delete building prop_1 cascades its units, leases, charges, and building expenses
+  const afterPropDel = deletePropertyCascade(db0, 'prop_1');
+  assert.equal(afterPropDel.properties.some((p) => p.id === 'prop_1'), false);
+  assert.equal(afterPropDel.units.some((u) => u.propertyId === 'prop_1'), false);
+  assert.ok(afterPropDel.properties.some((p) => p.id === 'prop_2'));
+
+  // Delete tenant frees occupied unit on prop_2 and clears their charges
+  const afterTenDel = deleteTenantCascade(afterPropDel, 'ten_4');
+  assert.equal(afterTenDel.tenants.some((t) => t.id === 'ten_4'), false);
+  assert.equal(afterTenDel.units.find((u) => u.id === 'unit_5')?.status, 'vacant');
+
+  // Delete expense and loan
+  const afterExpDel = deleteExpense(afterTenDel, afterTenDel.expenses[0]?.id ?? '');
+  assert.equal(afterExpDel.expenses.length, Math.max(0, afterTenDel.expenses.length - 1));
+  const afterLoanDel = deleteLoanCascade(afterExpDel, 'loan_1');
+  assert.equal(afterLoanDel.loans.some((l) => l.id === 'loan_1'), false);
+
+  // Wipe entire ledger cleanly while keeping owner preferences
+  const wiped = clearAllLedgerData(db0);
+  assert.equal(wiped.properties.length, 0);
+  assert.equal(wiped.tenants.length, 0);
+  assert.equal(wiped.charges.length, 0);
+  assert.equal(wiped.loans.length, 0);
+  assert.equal(wiped.expenses.length, 0);
+  assert.deepEqual(computeHomeTotals(wiped), {
+    pawnaPaisa: 0,
+    jomaPaisa: 0,
+    bakiPaisa: 0,
+    khorochPaisa: 0,
+  });
+  assert.equal(wiped.owner.id, db0.owner.id);
+});
