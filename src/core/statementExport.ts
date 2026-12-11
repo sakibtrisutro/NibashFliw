@@ -248,3 +248,30 @@ export async function exportStatementPdf(data: StatementCardData): Promise<void>
   const safePrefix = data.filePrefix.replace(/[^a-zA-Z0-9_-]/g, '_');
   triggerDownload(blob, `NibashFlow_${safePrefix}_${data.generatedDateIso}.pdf`);
 }
+
+export function exportStatementCsv(data: StatementCardData): void {
+  const rows = [
+    ['নিবাস ফ্লো', data.propertyOrLoanLabel],
+    ['নাম', data.personName],
+    ['সময়কাল', data.periodLabel],
+    ['তারিখ', data.generatedDateIso],
+    [],
+    ['বিবরণ', 'টাকা (৳)'],
+    ...data.lines.map((l) => [l.label, (l.amountPaisa / 100).toFixed(2)]),
+    [],
+    ['মন্তব্য', data.closingSentence],
+  ];
+
+  const csvContent =
+    '\uFEFF' +
+    rows
+      .map((row) =>
+        row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','),
+      )
+      .join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const safePrefix = data.filePrefix.replace(/[^a-zA-Z0-9_-]/g, '_');
+  triggerDownload(blob, `NibashFlow_${safePrefix}_${data.generatedDateIso}.csv`);
+}
+

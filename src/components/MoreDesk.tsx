@@ -35,7 +35,13 @@ import { createSeedDatabase } from '../core/seed';
 import { getDeviceKeyBytes } from '../core/storage';
 import type { AppLanguage, EncryptedDocument, NibashDatabase } from '../core/types';
 import { DeliberateDropDeck } from './DeliberateDropDeck';
+import { UtilitiesDesk } from './UtilitiesDesk';
+import { StaffPayrollDesk } from './StaffPayrollDesk';
+import { MaintenanceDesk } from './MaintenanceDesk';
+import { ReportsDesk } from './ReportsDesk';
 import {
+  ArrowLeft,
+  BarChart3,
   DatabaseZap,
   Eraser,
   Eye,
@@ -45,6 +51,9 @@ import {
   Lock,
   Trash2,
   UploadCloud,
+  Wrench,
+  Users as StaffUsers,
+  Zap,
 } from 'lucide-react';
 
 interface MoreDeskProps {
@@ -70,6 +79,9 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
   onUpdateDb,
 }) => {
   const t = COPY[lang];
+
+  // Secondary sub-view navigation state
+  const [activeSubView, setActiveSubView] = useState<'main' | 'utilities' | 'payroll' | 'maintenance' | 'reports'>('main');
 
   // Local Backup & Restore state
   const [backupPassword, setBackupPassword] = useState('');
@@ -311,8 +323,162 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
 
   const activeDocs = db.documents.filter((d) => !d.deletedAt);
 
+  if (activeSubView === 'utilities') {
+    return (
+      <div className="space-y-6">
+        <button
+          type="button"
+          onClick={() => setActiveSubView('main')}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#234C46] text-white font-semibold inline-flex items-center gap-2 cursor-pointer shadow-md"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{lang === 'bn' ? 'অন্যান্য মেনুতে ফেরত' : 'Back to More'}</span>
+        </button>
+        <UtilitiesDesk db={db} lang={lang} onUpdateDb={onUpdateDb} />
+      </div>
+    );
+  }
+
+  if (activeSubView === 'payroll') {
+    return (
+      <div className="space-y-6">
+        <button
+          type="button"
+          onClick={() => setActiveSubView('main')}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#234C46] text-white font-semibold inline-flex items-center gap-2 cursor-pointer shadow-md"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{lang === 'bn' ? 'অন্যান্য মেনুতে ফেরত' : 'Back to More'}</span>
+        </button>
+        <StaffPayrollDesk db={db} lang={lang} onUpdateDb={onUpdateDb} />
+      </div>
+    );
+  }
+
+  if (activeSubView === 'maintenance') {
+    return (
+      <div className="space-y-6">
+        <button
+          type="button"
+          onClick={() => setActiveSubView('main')}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#234C46] text-white font-semibold inline-flex items-center gap-2 cursor-pointer shadow-md"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{lang === 'bn' ? 'অন্যান্য মেনুতে ফেরত' : 'Back to More'}</span>
+        </button>
+        <MaintenanceDesk db={db} lang={lang} onUpdateDb={onUpdateDb} />
+      </div>
+    );
+  }
+
+  if (activeSubView === 'reports') {
+    return (
+      <div className="space-y-6">
+        <button
+          type="button"
+          onClick={() => setActiveSubView('main')}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#234C46] text-white font-semibold inline-flex items-center gap-2 cursor-pointer shadow-md"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{lang === 'bn' ? 'অন্যান্য মেনুতে ফেরত' : 'Back to More'}</span>
+        </button>
+        <ReportsDesk db={db} lang={lang} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8" data-testid="more-desk">
+      {/* 0. Secondary Services Hub */}
+      <section className="glass-plate-ios p-5 sm:p-7 space-y-4">
+        <div className="title-plaque-25d px-4 py-2">
+          <h2 className="text-xl font-bold text-[#153833]">
+            {lang === 'bn' ? 'সেবা ও মডিউলসমূহ' : 'Secondary Modules & Services'}
+          </h2>
+          <p className="text-xs text-[#525B57] mt-0.5">
+            {lang === 'bn' ? 'ইউটিলিটি, পে-রোল, মেরামত এবং রিপোর্ট সরাসরি পরিচালনা করুন' : 'Manage utilities, staff payroll, maintenance tasks, and reports.'}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <button
+            type="button"
+            data-testid="subview-btn-utilities"
+            onClick={() => setActiveSubView('utilities')}
+            className="card-block-teal rounded-2xl p-4 flex flex-col items-center justify-center text-center cursor-pointer transition-transform hover:scale-[1.03] space-y-2"
+          >
+            <div className="w-12 h-12 rounded-xl bg-[#234C46]/10 flex items-center justify-center text-[#234C46]">
+              <Zap className="w-6 h-6" />
+            </div>
+            <div>
+              <p className="font-bold text-[#153833] text-sm sm:text-base">
+                {lang === 'bn' ? 'ইউটিলিটি ও বিল' : 'Utilities & Bills'}
+              </p>
+              <p className="text-[11px] text-[#2D4A45]">
+                {lang === 'bn' ? 'মিটার ও খরচ ভাগ' : 'Meters & Splits'}
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            data-testid="subview-btn-payroll"
+            onClick={() => setActiveSubView('payroll')}
+            className="card-block-indigo rounded-2xl p-4 flex flex-col items-center justify-center text-center cursor-pointer transition-transform hover:scale-[1.03] space-y-2"
+          >
+            <div className="w-12 h-12 rounded-xl bg-[#334A86]/10 flex items-center justify-center text-[#334A86]">
+              <StaffUsers className="w-6 h-6" />
+            </div>
+            <div>
+              <p className="font-bold text-[#1D2C54] text-sm sm:text-base">
+                {lang === 'bn' ? 'স্টাফ ও বেতন' : 'Staff & Payroll'}
+              </p>
+              <p className="text-[11px] text-[#2F4580]">
+                {lang === 'bn' ? 'বেতন ও অগ্রিম' : 'Salary & Advances'}
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            data-testid="subview-btn-maintenance"
+            onClick={() => setActiveSubView('maintenance')}
+            className="card-block-amber rounded-2xl p-4 flex flex-col items-center justify-center text-center cursor-pointer transition-transform hover:scale-[1.03] space-y-2"
+          >
+            <div className="w-12 h-12 rounded-xl bg-[#9A6C16]/10 flex items-center justify-center text-[#9A6C16]">
+              <Wrench className="w-6 h-6" />
+            </div>
+            <div>
+              <p className="font-bold text-[#2E2005] text-sm sm:text-base">
+                {lang === 'bn' ? 'মেরামত কাজ' : 'Maintenance'}
+              </p>
+              <p className="text-[11px] text-[#5C410C]">
+                {lang === 'bn' ? 'রক্ষণাবেক্ষণ হিসাব' : 'Repairs & Tasks'}
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            data-testid="subview-btn-reports"
+            onClick={() => setActiveSubView('reports')}
+            className="card-block-emerald rounded-2xl p-4 flex flex-col items-center justify-center text-center cursor-pointer transition-transform hover:scale-[1.03] space-y-2"
+          >
+            <div className="w-12 h-12 rounded-xl bg-[#195C41]/10 flex items-center justify-center text-[#195C41]">
+              <BarChart3 className="w-6 h-6" />
+            </div>
+            <div>
+              <p className="font-bold text-[#153833] text-sm sm:text-base">
+                {lang === 'bn' ? 'হিসাব রিপোর্ট' : 'Reports & Stats'}
+              </p>
+              <p className="text-[11px] text-[#1B4D3E]">
+                {lang === 'bn' ? 'স্টেটমেন্ট ও প্রিন্ট' : 'Statements & Export'}
+              </p>
+            </div>
+          </button>
+        </div>
+      </section>
+
       {/* 1. Heavy Local Backup & Restore Card (Transparent Glass Outer Tray) */}
       <section className="glass-plate-ios p-5 sm:p-7 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">

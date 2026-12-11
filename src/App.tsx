@@ -6,8 +6,8 @@ import { COPY } from './core/i18n';
 import { loadEncryptedDatabase, saveEncryptedDatabase } from './core/storage';
 import type { NibashDatabase } from './core/types';
 import { BuildingsDesk } from './components/BuildingsDesk';
+import { FinanceDesk } from './components/FinanceDesk';
 import { HomeDesk } from './components/HomeDesk';
-import { LoansDesk } from './components/LoansDesk';
 import { MoreDesk } from './components/MoreDesk';
 import { TenantPaymentDesk } from './components/TenantPaymentDesk';
 import { TenantsDesk } from './components/TenantsDesk';
@@ -24,13 +24,13 @@ import bgTenants from './assets/images/desk_bg_tenants_1796984814691.jpg';
 import bgLoans from './assets/images/desk_bg_loans_1796984815430.jpg';
 import bgMore from './assets/images/desk_bg_more_1796984815203.jpg';
 
-type DeskKey = 'home' | 'buildings' | 'tenants' | 'loans' | 'more';
+type DeskKey = 'home' | 'buildings' | 'tenants' | 'finance' | 'more';
 
 const DESK_BACKGROUNDS: Record<DeskKey, string> = {
   home: bgHome,
   buildings: bgBuildings,
   tenants: bgTenants,
-  loans: bgLoans,
+  finance: bgLoans,
   more: bgMore,
 };
 
@@ -206,7 +206,7 @@ export function App() {
     { key: 'home', label: t.desks.home, icon: Home },
     { key: 'buildings', label: t.desks.buildings, icon: Building2 },
     { key: 'tenants', label: t.desks.tenants, icon: Users },
-    { key: 'loans', label: t.desks.loans, icon: Wallet },
+    { key: 'finance', label: lang === 'bn' ? 'ফাইন্যান্স' : 'Finance', icon: Wallet },
     { key: 'more', label: t.desks.more, icon: Settings },
   ];
 
@@ -451,8 +451,8 @@ export function App() {
           />
         )}
 
-        {desk === 'loans' && (
-          <LoansDesk
+        {desk === 'finance' && (
+          <FinanceDesk
             db={db}
             lang={lang}
             reducedMotion={reducedMotion}
