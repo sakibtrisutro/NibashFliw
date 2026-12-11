@@ -22,6 +22,20 @@ export interface OwnerProfile {
   lastBackupAt?: string;
   logoDataUrl?: string;
   showTestingReset?: boolean;
+  driveAutoSyncInterval?: 'off' | '6h' | '12h' | 'daily';
+  lastAutoSyncAt?: string;
+  reminderPrefs?: {
+    rentDue: boolean;
+    utility: boolean;
+    payroll: boolean;
+    maintenance: boolean;
+    leaseExpiry?: boolean;
+    rentRevision?: boolean;
+    backup?: boolean;
+    [key: string]: boolean | undefined;
+  };
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
   createdAt: string;
 }
 
@@ -94,7 +108,7 @@ export interface RentRevision {
   createdAt: string;
 }
 
-export type ChargeType = 'rent' | 'opening_arrears' | 'other';
+export type ChargeType = 'rent' | 'opening_arrears' | 'utility' | 'other';
 export type ChargeStatus = 'open' | 'partially_paid' | 'paid' | 'void';
 
 export interface Charge {
@@ -104,6 +118,7 @@ export interface Charge {
   unitId: string;
   tenantId: string;
   leaseId?: string;
+  sourceId?: string;
   chargeType: ChargeType;
   periodStart: string; // YYYY-MM-DD
   periodEnd: string; // YYYY-MM-DD
@@ -188,6 +203,7 @@ export interface Expense {
   method: PaymentMethod;
   notes: string;
   status: 'posted' | 'reversed';
+  documentId?: string;
   createdAt: string;
 }
 
@@ -196,6 +212,7 @@ export interface PersonalLoan {
   ownerId: string;
   personName: string;
   phone: string;
+  direction?: 'given' | 'taken';
   principalPaisa: number; // integer poisha
   givenDate: string; // YYYY-MM-DD
   notes: string;
@@ -237,9 +254,99 @@ export interface AuditLogEntry {
   ownerId: string;
   entityType: string;
   entityId: string;
-  action: 'created' | 'updated' | 'archived' | 'reversed' | 'restored' | 'deleted' | 'cleared_all';
+  action: 'created' | 'updated' | 'archived' | 'reversed' | 'restored' | 'deleted' | 'cleared_all' | 'voided';
   timestamp: string;
   summary: string;
+}
+
+export type UtilityType = 'electricity' | 'water' | 'gas' | 'internet' | 'service_charge' | 'other';
+export type UtilityAllocationMethod = 'equal' | 'submeter' | 'occupants' | 'fixed';
+
+export interface UtilityMeter {
+  id: string;
+  propertyId: string;
+  unitId?: string;
+  meterNumber: string;
+  meterIdentifier?: string;
+  utilityType: UtilityType;
+  active?: boolean;
+  notes: string;
+  createdAt: string;
+}
+
+export interface UtilityBill {
+  id: string;
+  ownerId: string;
+  propertyId: string;
+  utilityType: UtilityType;
+  periodStart: string;
+  periodEnd: string;
+  totalAmountPaisa: number;
+  allocationMethod: UtilityAllocationMethod;
+  status: 'open' | 'allocated' | 'void' | 'billed';
+  expenseId?: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface UtilityAllocation {
+  id: string;
+  billId: string;
+  utilityBillId?: string;
+  unitId: string;
+  tenantId?: string;
+  chargeId?: string;
+  allocatedAmountPaisa: number;
+  createdAt: string;
+}
+
+export type StaffRole = 'caretaker' | 'cleaner' | 'guard' | 'manager' | 'maintenance' | 'other';
+
+export interface StaffMember {
+  id: string;
+  ownerId: string;
+  fullName: string;
+  phone: string;
+  role: StaffRole;
+  monthlySalaryPaisa: number;
+  status: 'active' | 'former';
+  createdAt: string;
+}
+
+export interface PropertyIncome {
+  id: string;
+  ownerId: string;
+  propertyId: string;
+  amountPaisa: number;
+  incomeDate: string;
+  category: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface PersonalTransaction {
+  id: string;
+  ownerId: string;
+  accountId: string;
+  type: 'income' | 'expense' | 'transfer';
+  amountPaisa: number;
+  category: string;
+  transactionDate: string;
+  notes: string;
+  createdAt: string;
+}
+
+export type ReminderType = 'rent_due' | 'utility' | 'payroll' | 'maintenance' | 'general' | 'lease_expiry' | 'rent_revision' | 'backup';
+
+export interface Reminder {
+  id: string;
+  ownerId: string;
+  reminderType: ReminderType;
+  title: string;
+  dueDate: string;
+  isCompleted: boolean;
+  entityId?: string;
+  createdAt: string;
 }
 
 export interface NibashDatabase {
@@ -261,4 +368,16 @@ export interface NibashDatabase {
   loanRepayments: LoanRepayment[];
   documents: EncryptedDocument[];
   auditLog: AuditLogEntry[];
+  utilityMeters?: UtilityMeter[];
+  utilityBills?: UtilityBill[];
+  utilityAllocations?: UtilityAllocation[];
+  staff?: StaffMember[];
+  payrollRecords?: any[];
+  payrollPayments?: any[];
+  maintenanceTasks?: any[];
+  reminders?: Reminder[];
+  personalAccounts?: any[];
+  personalTransactions?: PersonalTransaction[];
+  personalCategories?: any[];
+  propertyIncomes?: PropertyIncome[];
 }

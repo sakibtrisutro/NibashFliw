@@ -1,8 +1,10 @@
 import {
   base64ToBytes,
+  decryptBackupWithPassword,
   decryptBytesWithKey,
   encryptBytesWithKey,
   generateRandomKeyBase64,
+  type EncryptedBackupEnvelope,
 } from './crypto';
 import { createEmptyDatabase } from './seed';
 import type { NibashDatabase } from './types';
@@ -93,6 +95,7 @@ async function writeEncryptedToIdb(payload: EncryptedPayload): Promise<void> {
 export async function loadEncryptedDatabase(): Promise<{
   db: NibashDatabase;
   isFirstRun: boolean;
+  corruptionError?: string;
 }> {
   const key = getOrCreateDeviceKey();
   const payload = await readEncryptedFromIdb();
@@ -109,9 +112,13 @@ export async function loadEncryptedDatabase(): Promise<{
     );
     const parsed = JSON.parse(new TextDecoder().decode(plainBytes)) as NibashDatabase;
     return { db: parsed, isFirstRun: false };
-  } catch {
-    const emptyDb = createEmptyDatabase();
-    return { db: emptyDb, isFirstRun: true };
+  } catch (err) {
+    // Priority 3: Never silently overwrite existing encrypted data with an empty database.
+    return {
+      db: createEmptyDatabase(),
+      isFirstRun: false,
+      corruptionError: err instanceof Error ? err.message : 'Encrypted vault decryption failed',
+    };
   }
 }
 
@@ -123,6 +130,26 @@ export async function saveEncryptedDatabase(db: NibashDatabase): Promise<void> {
     ...encrypted,
     updatedAt: new Date().toISOString(),
   });
+}
+
+export async function restorePortableBackupArchive(
+  envelope: EncryptedBackupEnvelope,
+  password: string,
+  _onProgress?: ((pct: number) => void) | null,
+): Promise<{ db: NibashDatabase }> {
+  const plainJson = await decryptBackupWithPassword(envelope, password);
+  const parsed = JSON.parse(plainJson) as NibashDatabase;
+  if (!parsed || !Array.isArray(parsed.properties)) {
+    throw new Error('ব্যাকআপ ডেটার গঠন সঠিক নয়');
+  }
+  await saveEncryptedDatabase(parsed);
+  return { db: parsed };
+}
+
+export async function unlockAndResetCorruptedVault(): Promise<NibashDatabase> {
+  const fresh = createEmptyDatabase();
+  await saveEncryptedDatabase(fresh);
+  return fresh;
 }
 
 export function getDeviceKeyBytes(): Uint8Array {

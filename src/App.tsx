@@ -11,11 +11,12 @@ import { LoansDesk } from './components/LoansDesk';
 import { MoreDesk } from './components/MoreDesk';
 import { TenantPaymentDesk } from './components/TenantPaymentDesk';
 import { TenantsDesk } from './components/TenantsDesk';
+import { VaultRecoveryScreen } from './components/VaultRecoveryScreen';
 import {
   setAmbientMusicEnabled,
   startAmbientMusic,
 } from './physics/tactileAudio';
-import { Lock, RotateCcw, Upload, Volume2, VolumeX } from 'lucide-react';
+import { Building2, Home, Lock, RotateCcw, Settings, Upload, Users, Volume2, VolumeX, Wallet } from 'lucide-react';
 
 import bgHome from './assets/images/desk_bg_home_1796984812760.jpg';
 import bgBuildings from './assets/images/desk_bg_buildings_1796984814333.jpg';
@@ -70,10 +71,16 @@ export function App() {
     }
   }, []);
 
+  const [corruptionError, setCorruptionError] = useState<string | null>(null);
+
   useEffect(() => {
     let mounted = true;
-    loadEncryptedDatabase().then(({ db: loaded }) => {
+    loadEncryptedDatabase().then(({ db: loaded, corruptionError: err }) => {
       if (!mounted) return;
+      if (err) {
+        setCorruptionError(err);
+        return;
+      }
       setDb(loaded);
       const autostart = new URLSearchParams(window.location.search).get('autostart') === '1';
       if (loaded.owner.pinHash && !autostart) {
@@ -105,6 +112,19 @@ export function App() {
     };
     reader.readAsDataURL(file);
   };
+
+  if (corruptionError) {
+    return (
+      <VaultRecoveryScreen
+        errorMessage={corruptionError}
+        onRecovered={async (recoveredDb) => {
+          setDb(recoveredDb);
+          await saveEncryptedDatabase(recoveredDb);
+          setCorruptionError(null);
+        }}
+      />
+    );
+  }
 
   if (!db) {
     return (
@@ -178,12 +198,16 @@ export function App() {
     ? db.tenants.find((ten) => ten.id === activeTenantId) ?? null
     : null;
 
-  const deckMarks: Array<{ key: DeskKey; label: string; tabClass: string }> = [
-    { key: 'home', label: t.desks.home, tabClass: 'tab-25d-home' },
-    { key: 'buildings', label: t.desks.buildings, tabClass: 'tab-25d-buildings' },
-    { key: 'tenants', label: t.desks.tenants, tabClass: 'tab-25d-tenants' },
-    { key: 'loans', label: t.desks.loans, tabClass: 'tab-25d-loans' },
-    { key: 'more', label: t.desks.more, tabClass: 'tab-25d-more' },
+  const deskItems: Array<{
+    key: DeskKey;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { key: 'home', label: t.desks.home, icon: Home },
+    { key: 'buildings', label: t.desks.buildings, icon: Building2 },
+    { key: 'tenants', label: t.desks.tenants, icon: Users },
+    { key: 'loans', label: t.desks.loans, icon: Wallet },
+    { key: 'more', label: t.desks.more, icon: Settings },
   ];
 
   const showQuickReset = db.owner.showTestingReset !== false;
@@ -217,25 +241,29 @@ export function App() {
       {/* Centered 2.5D Brand Plaque + Colorful 2.5D Tab Navigation Header */}
       <header className="sticky top-0 z-30 bg-white/15 backdrop-blur-[5px] border-b border-white/40 shadow-sm">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-[68px] grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
-          {/* Left Zone: Desktop 2.5D Colorful Navigation Blocks */}
+          {/* Left Zone: Desktop Navigation */}
           <div className="flex items-center">
             <nav aria-label="Desks" className="hidden md:flex items-center gap-2">
-              {deckMarks.map((mark) => {
-                const isActive = desk === mark.key;
+              {deskItems.map((item) => {
+                const isActive = desk === item.key;
+                const Icon = item.icon;
                 return (
                   <button
-                    key={mark.key}
+                    key={item.key}
                     type="button"
-                    data-testid={`desk-mark-${mark.key}`}
+                    data-testid={`desk-mark-${item.key}`}
                     onClick={() => {
-                      setDesk(mark.key);
-                      if (mark.key !== 'tenants') setActiveTenantId(null);
+                      setDesk(item.key);
+                      if (item.key !== 'tenants') setActiveTenantId(null);
                     }}
-                    className={`tab-25d-base ${mark.tabClass} ${
-                      isActive ? 'tab-25d-active font-bold' : 'opacity-90 font-semibold'
-                    } min-h-[40px] px-3.5 py-1.5 text-sm lg:text-[15px] whitespace-nowrap shrink-0 cursor-pointer`}
+                    className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-sm lg:text-[15px] font-semibold inline-flex items-center gap-2 transition-all duration-200 cursor-pointer ${
+                      isActive
+                        ? 'bg-[#234C46] text-white shadow-[0_0_16px_rgba(35,76,70,0.55)] font-bold scale-105'
+                        : 'bg-white/30 text-black hover:bg-black/10'
+                    }`}
                   >
-                    {mark.label}
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-black'}`} />
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
@@ -442,27 +470,33 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile 2.5D Colorful Deck Marks on Transparent Glass Bar */}
+      {/* Mobile Bottom Navigation: Black Monochrome Icons with Active Brand Glow */}
       <nav
         aria-label="Mobile Desks"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/18 backdrop-blur-[5px] border-t border-white/45 px-2 py-2 flex items-center justify-around gap-1.5"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#F3F0E8]/94 backdrop-blur-[12px] border-t border-[#234C46]/20 px-2 py-2 flex items-center justify-around gap-1 shadow-[0_-6px_22px_rgba(0,0,0,0.14)]"
       >
-        {deckMarks.map((mark) => {
-          const isActive = desk === mark.key;
+        {deskItems.map((item) => {
+          const isActive = desk === item.key;
+          const Icon = item.icon;
           return (
             <button
-              key={mark.key}
+              key={item.key}
               type="button"
-              data-testid={`mobile-desk-mark-${mark.key}`}
+              data-testid={`mobile-desk-mark-${item.key}`}
               onClick={() => {
-                setDesk(mark.key);
-                if (mark.key !== 'tenants') setActiveTenantId(null);
+                setDesk(item.key);
+                if (item.key !== 'tenants') setActiveTenantId(null);
               }}
-              className={`tab-25d-base ${mark.tabClass} ${
-                isActive ? 'tab-25d-active font-bold' : 'opacity-90 font-semibold'
-              } flex-1 min-h-[42px] px-1.5 py-1.5 text-xs whitespace-nowrap cursor-pointer text-center`}
+              className={`flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-2xl transition-all duration-200 cursor-pointer ${
+                isActive
+                  ? 'bg-[#234C46] text-white shadow-[0_0_20px_rgba(35,76,70,0.6)] scale-105'
+                  : 'text-black hover:bg-black/5'
+              }`}
             >
-              {mark.label}
+              <Icon className={`w-5 h-5 mb-0.5 ${isActive ? 'text-white' : 'text-black'}`} />
+              <span className={`text-[11px] font-semibold tracking-tight ${isActive ? 'text-white font-bold' : 'text-black'}`}>
+                {item.label}
+              </span>
             </button>
           );
         })}

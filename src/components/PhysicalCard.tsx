@@ -369,13 +369,17 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     const speed = Math.hypot(ds.vx, ds.vy);
     onDragMove?.(null, e.clientX, e.clientY);
 
+    const flickMultiplier = 1.9;
+    const finalVx = ds.engaged ? Math.max(-1100, Math.min(1100, ds.vx * flickMultiplier)) : 0;
+    const finalVy = ds.engaged ? Math.max(-1100, Math.min(1100, ds.vy * flickMultiplier)) : 0;
+
     bodiesRef.current = bodiesRef.current.map((b) =>
       b.id === id
         ? {
             ...b,
             dragging: false,
-            vx: ds.engaged ? Math.max(-380, Math.min(380, ds.vx * 0.25)) : 0,
-            vy: ds.engaged ? Math.max(-380, Math.min(380, ds.vy * 0.25)) : 0,
+            vx: finalVx,
+            vy: finalVy,
           }
         : b,
     );
