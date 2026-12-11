@@ -1,0 +1,825 @@
+import React, { useMemo, useState } from 'react';
+import {
+  applyAdvanceToCharge,
+  getChargePaidPaisa,
+  getChargeRemainingPaisa,
+  getTenantAdvancePaisa,
+  getTenantBakiPaisa,
+  getTenantDepositPaisa,
+  recordChargePayment,
+  recordSecurityDeposit,
+  reversePayment,
+} from '../core/accounting';
+import { decryptBytesWithKey, base64ToBytes } from '../core/crypto';
+import {
+  formatDateBn,
+  formatDueDay,
+  formatMonthPeriod,
+  formatTaka,
+  parseTakaInputToPaisa,
+  todayIsoDhaka,
+} from '../core/format';
+import { COPY, METHOD_LABELS } from '../core/i18n';
+import { exportStatementPdf, exportStatementPng, type StatementCardData, type StatementLine } from '../core/statementExport';
+import { getDeviceKeyBytes } from '../core/storage';
+import type { AppLanguage, Charge, NibashDatabase, PaymentMethod, Tenant } from '../core/types';
+import { DeliberateDropDeck } from './DeliberateDropDeck';
+import { ArrowLeft, Eye, EyeOff, FileDown, ImageDown, RotateCw } from 'lucide-react';
+
+interface TenantPaymentDeskProps {
+  db: NibashDatabase;
+  tenant: Tenant;
+  lang: AppLanguage;
+  reducedMotion: boolean;
+  onUpdateDb: (next: NibashDatabase) => Promise<void>;
+  onBack: () => void;
+  onAddOpeningArrears: (tenantId: string, amountPaisa: number, label: string) => Promise<void>;
+}
+
+export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
+  db,
+  tenant,
+  lang,
+  reducedMotion,
+  onUpdateDb,
+  onBack,
+  onAddOpeningArrears,
+}) => {
+  const t = COPY[lang];
+  const [flipped, setFlipped] = useState(false);
+  const [showNid, setShowNid] = useState(false);
+  const [revealedNid, setRevealedNid] = useState<string | null>(null);
+
+  const lease = useMemo(
+    () =>
+      db.leases.find((l) => l.tenantId === tenant.id && l.status === 'active') ??
+      db.leases.find((l) => l.tenantId === tenant.id),
+    [db.leases, tenant.id],
+  );
+  const unit = useMemo(
+    () => (lease ? db.units.find((u) => u.id === lease.unitId) : undefined),
+    [db.units, lease],
+  );
+  const property = useMemo(
+    () => (unit ? db.properties.find((p) => p.id === unit.propertyId) : undefined),
+    [db.properties, unit],
+  );
+
+  const tenantCharges = useMemo(
+    () =>
+      db.charges
+        .filter((c) => c.tenantId === tenant.id && c.status !== 'void')
+        .sort((a, b) => (a.periodStart < b.periodStart ? 1 : -1)),
+    [db.charges, tenant.id],
+  );
+
+  const openCharges = useMemo(
+    () => tenantCharges.filter((c) => getChargeRemainingPaisa(db, c.id) > 0),
+    [db, tenantCharges],
+  );
+
+  const [selectedChargeId, setSelectedChargeId] = useState<string>(
+    openCharges[0]?.id ?? tenantCharges[0]?.id ?? '',
+  );
+  const activeCharge: Charge | undefined =
+    tenantCharges.find((c) => c.id === selectedChargeId) ?? openCharges[0] ?? tenantCharges[0];
+
+  const defaultRemaining = activeCharge ? getChargeRemainingPaisa(db, activeCharge.id) : 0;
+  const [jomaInput, setJomaInput] = useState<string>(
+    defaultRemaining > 0 ? String(Math.floor(defaultRemaining / 100)) : '',
+  );
+  const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [reference, setReference] = useState('');
+  const [lastReceiptMsg, setLastReceiptMsg] = useState<string | null>(null);
+
+  // Security deposit drop state
+  const [depositInput, setDepositInput] = useState('');
+  const [depositMethod, setDepositMethod] = useState<PaymentMethod>('cash');
+
+  // Opening arrears card state
+  const [showOpeningForm, setShowOpeningForm] = useState(false);
+  const [openingAmountStr, setOpeningAmountStr] = useState('');
+  const [openingNote, setOpeningNote] = useState('খাতার পুরনো বকেয়া');
+
+  // Reversal state
+  const [reversingPaymentId, setReversingPaymentId] = useState<string | null>(null);
+
+  const totalBakiPaisa = getTenantBakiPaisa(db, tenant.id);
+  const advancePaisa = getTenantAdvancePaisa(db, tenant.id);
+  const depositPaisa = getTenantDepositPaisa(db, tenant.id);
+
+  const tenantPayments = useMemo(
+    () => db.payments.filter((p) => p.tenantId === tenant.id),
+    [db.payments, tenant.id],
+  );
+
+  const parsedJomaPaisa = parseTakaInputToPaisa(jomaInput);
+
+  const chargePeriodLabel = activeCharge
+    ? activeCharge.chargeType === 'opening_arrears'
+      ? activeCharge.label || t.actions.addOpeningArrears
+      : formatMonthPeriod(activeCharge.periodStart, lang)
+    : '';
+
+  const paymentSentence =
+    activeCharge && parsedJomaPaisa && parsedJomaPaisa > 0
+      ? lang === 'bn'
+        ? `${formatTaka(parsedJomaPaisa)} ${chargePeriodLabel}-এর ভাড়ায় যাবে।`
+        : `${formatTaka(parsedJomaPaisa)} will be applied to ${chargePeriodLabel}.`
+      : lang === 'bn'
+        ? 'টাকার পরিমাণ লিখুন, তারপর জমা কার্ডটি টেনে ঘরে রাখুন।'
+        : 'Enter amount, then place the payment card in the zone.';
+
+  const statementData: StatementCardData = useMemo(() => {
+    const today = todayIsoDhaka();
+    const lines: StatementLine[] = tenantCharges.slice(0, 6).map((c) => {
+      const rem = getChargeRemainingPaisa(db, c.id);
+      const paid = getChargePaidPaisa(db, c.id);
+      const periodText =
+        c.chargeType === 'opening_arrears'
+          ? c.label || t.actions.addOpeningArrears
+          : formatMonthPeriod(c.periodStart, lang);
+      return {
+        label: `${periodText} · ${rem === 0 ? t.moneyWords.jomaHoyeche : paid > 0 ? t.moneyWords.angshik : t.moneyWords.baki}`,
+        amountPaisa: c.amountPaisa,
+        kind: (rem === 0 ? 'paid' : 'charge') as 'paid' | 'charge',
+      };
+    });
+
+    if (advancePaisa > 0) {
+      lines.push({
+        label: `${t.moneyWords.ogrim} (${lang === 'bn' ? 'অতিরিক্ত জমা' : 'Advance credit'})`,
+        amountPaisa: advancePaisa,
+        kind: 'advance',
+      });
+    }
+    if (depositPaisa > 0) {
+      lines.push({
+        label: `${t.moneyWords.jamanot} (${lang === 'bn' ? 'পৃথক হিসাব' : 'Held separately'})`,
+        amountPaisa: depositPaisa,
+        kind: 'deposit',
+      });
+    }
+
+    const closingSentence =
+      totalBakiPaisa > 0
+        ? lang === 'bn'
+          ? `মোট বাকি রয়েছে ${formatTaka(totalBakiPaisa)}।`
+          : `Total unpaid remaining: ${formatTaka(totalBakiPaisa)}.`
+        : lang === 'bn'
+          ? 'এই মুহূর্তে কোনো ভাড়া বাকি নেই — সব জমা হয়েছে।'
+          : 'All current charges are paid.';
+
+    return {
+      lang,
+      propertyOrLoanLabel: property
+        ? `${property.name} · ${unit?.unitCode ?? ''}`
+        : unit?.unitCode ?? '',
+      personName: tenant.fullName,
+      periodLabel: formatMonthPeriod(today.slice(0, 7), lang),
+      generatedDateIso: today,
+      lines,
+      closingSentence,
+      filePrefix: tenant.fullName,
+    };
+  }, [
+    advancePaisa,
+    db,
+    depositPaisa,
+    lang,
+    property,
+    t.actions.addOpeningArrears,
+    t.moneyWords.angshik,
+    t.moneyWords.baki,
+    t.moneyWords.jamanot,
+    t.moneyWords.jomaHoyeche,
+    t.moneyWords.ogrim,
+    tenant.fullName,
+    tenantCharges,
+    totalBakiPaisa,
+    unit?.unitCode,
+  ]);
+
+  const handleToggleNid = async () => {
+    if (showNid) {
+      setShowNid(false);
+      return;
+    }
+    if (tenant.nidEncrypted) {
+      try {
+        const plain = await decryptBytesWithKey(
+          tenant.nidEncrypted.ivBase64,
+          tenant.nidEncrypted.ciphertextBase64,
+          getDeviceKeyBytes(),
+        );
+        setRevealedNid(new TextDecoder().decode(plain));
+      } catch {
+        setRevealedNid(tenant.nidMasked ?? '••••');
+      }
+    } else {
+      setRevealedNid(tenant.nidMasked ?? (lang === 'bn' ? 'সংরক্ষিত নেই' : 'Not saved'));
+    }
+    setShowNid(true);
+  };
+
+  return (
+    <div className="space-y-6" data-testid="tenant-payment-desk">
+      {/* Top Bar Back & Flip */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <button
+          type="button"
+          onClick={onBack}
+          className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#234C46]/20 text-[#252A28] font-medium hover:border-[#234C46] transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{t.desks.tenants}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFlipped((f) => !f)}
+          data-testid="flip-statement-btn"
+          className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] transition-colors cursor-pointer"
+        >
+          <RotateCw className="w-4 h-4" />
+          <span>{flipped ? t.actions.flipToFront : t.actions.flipToStatement}</span>
+        </button>
+      </div>
+
+      {/* Flippable Tenant Card (Front = Profile & Summary; Back = Shareable Statement) */}
+      <div className="perspective-1200">
+        <div
+          className={`relative transition-transform duration-500 preserve-3d ${
+            flipped && !reducedMotion ? 'rotate-y-180' : ''
+          }`}
+        >
+          {(!flipped || !reducedMotion) && (
+            <div
+              className={`card-physical-lifted rounded-3xl p-6 sm:p-8 backface-hidden ${
+                flipped ? 'hidden' : 'block'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm text-[#525B57]">
+                    {property ? `${property.name} · ` : ''}
+                    {unit ? `${unit.unitCode} (${unit.floorLabel})` : ''}
+                    {lease ? ` · ${formatDueDay(lease.rentDueDay, lang)}` : ''}
+                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-[#252A28] mt-1">
+                    {tenant.fullName}
+                  </h2>
+                  <p className="text-base text-[#525B57] mt-1 tabular-nums">
+                    {tenant.phone}
+                    {tenant.occupation ? ` · ${tenant.occupation}` : ''}
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <p className="text-sm font-medium text-[#525B57]">
+                    {totalBakiPaisa > 0 ? t.moneyWords.baki : t.moneyWords.jomaHoyeche}
+                  </p>
+                  <p
+                    className={`text-3xl font-bold tabular-nums mt-0.5 ${
+                      totalBakiPaisa > 0 ? 'text-[#252A28]' : 'text-[#234C46]'
+                    }`}
+                    data-testid="tenant-total-baki"
+                  >
+                    {totalBakiPaisa > 0 ? formatTaka(totalBakiPaisa) : formatTaka(lease?.monthlyRentPaisa ?? 0)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Separate Advance & Deposit Cards */}
+              <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {advancePaisa > 0 && (
+                  <div className="rounded-2xl bg-[#F3F0E8] border border-[#234C46]/20 p-4 flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-semibold text-[#234C46]">{t.moneyWords.ogrim}</p>
+                      <p className="text-xs text-[#525B57]">
+                        {lang === 'bn' ? 'ভাড়া আয় নয় · পরবর্তী ভাড়ায় ব্যবহারযোগ্য' : 'Advance credit'}
+                      </p>
+                    </div>
+                    <p className="text-xl font-bold text-[#252A28] tabular-nums">
+                      {formatTaka(advancePaisa)}
+                    </p>
+                  </div>
+                )}
+
+                <div className="rounded-2xl bg-[#F3F0E8] border border-[#234C46]/20 p-4 flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-semibold text-[#234C46]">{t.moneyWords.jamanot}</p>
+                    <p className="text-xs text-[#525B57]">
+                      {lang === 'bn' ? 'আলাদা জামানত কার্ড · ভাড়া বা অগ্রিম নয়' : 'Separate security deposit'}
+                    </p>
+                  </div>
+                  <p className="text-xl font-bold text-[#252A28] tabular-nums" data-testid="tenant-total-deposit">
+                    {formatTaka(depositPaisa)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Explicit Masked NID Reveal (never on statement back) */}
+              {(tenant.nidMasked || tenant.nidEncrypted) && (
+                <div className="mt-5 pt-4 border-t border-[#252A28]/10 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-sm text-[#525B57]">
+                    <span>NID: </span>
+                    <span className="font-mono text-[#252A28]">
+                      {showNid ? revealedNid : tenant.nidMasked}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleNid}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#234C46]/25 text-sm font-medium text-[#234C46] hover:bg-[#F3F0E8] cursor-pointer"
+                  >
+                    {showNid ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <span>{showNid ? t.actions.hideNid : t.actions.revealNid}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Card Back: Calm Statement Page (No NID, no internal IDs) */}
+          {flipped && (
+            <div
+              data-testid="tenant-statement-back"
+              className={`card-physical-lifted rounded-3xl p-6 sm:p-8 bg-white ${
+                !reducedMotion ? 'rotate-y-180' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between border-b border-[#234C46]/15 pb-4">
+                <div className="flex items-center gap-3">
+                  <span className="text-xl font-bold text-[#234C46]">{t.appName}</span>
+                  {/* Muted gold mark on card back ONLY */}
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-3 h-3 rounded-full bg-[#B89A62]"
+                  />
+                </div>
+                <span className="text-sm text-[#525B57]">
+                  {formatDateBn(todayIsoDhaka(), lang)}
+                </span>
+              </div>
+
+              <div className="mt-5">
+                <p className="text-sm text-[#525B57]">{statementData.propertyOrLoanLabel}</p>
+                <h3 className="text-2xl font-bold text-[#252A28] mt-0.5">
+                  {statementData.personName}
+                </h3>
+                <p className="text-sm font-semibold text-[#234C46] mt-1">
+                  {statementData.periodLabel}
+                </p>
+              </div>
+
+              <div className="mt-5 divide-y divide-[#252A28]/10">
+                {statementData.lines.map((line, idx) => (
+                  <div key={idx} className="py-3 flex items-center justify-between gap-4">
+                    <span className="text-base text-[#252A28]">{line.label}</span>
+                    <span className="text-lg font-bold text-[#252A28] tabular-nums">
+                      {formatTaka(line.amountPaisa)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-5 rounded-2xl bg-[#F3F0E8] p-4">
+                <p className="text-base font-semibold text-[#252A28]">
+                  {statementData.closingSentence}
+                </p>
+              </div>
+
+              <div className="mt-6 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => exportStatementPng(statementData)}
+                  className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] cursor-pointer"
+                >
+                  <ImageDown className="w-4 h-4" />
+                  <span>{t.actions.sharePng}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportStatementPdf(statementData)}
+                  className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[#234C46] text-[#234C46] font-semibold hover:bg-[#F3F0E8] cursor-pointer"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>{t.actions.downloadPdf}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Felt Desk: Charge Cards + Deliberate জমা Drop */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-xl font-bold text-[#252A28]">
+            {lang === 'bn' ? 'পাওনা ও জমা কার্ডের ডেস্ক' : 'Charges & Payment Desk'}
+          </h3>
+
+          {lease && (
+            <button
+              type="button"
+              onClick={() => setShowOpeningForm((v) => !v)}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#234C46]/30 bg-white text-sm font-semibold text-[#234C46] hover:border-[#234C46] cursor-pointer"
+            >
+              {t.actions.addOpeningArrears}
+            </button>
+          )}
+        </div>
+
+        {showOpeningForm && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const paisa = parseTakaInputToPaisa(openingAmountStr);
+              if (!paisa || paisa <= 0) return;
+              await onAddOpeningArrears(tenant.id, paisa, openingNote);
+              setOpeningAmountStr('');
+              setShowOpeningForm(false);
+            }}
+            className="card-physical rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end"
+          >
+            <div>
+              <label className="block text-sm font-medium text-[#252A28] mb-1">
+                {lang === 'bn' ? 'বিবরণ' : 'Label'}
+              </label>
+              <input
+                type="text"
+                value={openingNote}
+                onChange={(e) => setOpeningNote(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28]"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-[#252A28] mb-1">
+                {lang === 'bn' ? 'পুরনো বাকি টাকা (৳)' : 'Amount (৳)'}
+              </label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={openingAmountStr}
+                onChange={(e) => setOpeningAmountStr(e.target.value)}
+                placeholder="6500"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28] tabular-nums"
+              />
+            </div>
+            <button
+              type="submit"
+              className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] cursor-pointer"
+            >
+              {t.actions.addOpeningArrears}
+            </button>
+          </form>
+        )}
+
+        {/* Row of Dealt Charge Cards */}
+        {tenantCharges.length === 0 ? (
+          <div className="card-physical rounded-2xl p-6 text-center text-[#525B57]">
+            {t.empty.charges}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {tenantCharges.map((chg) => {
+              const remaining = getChargeRemainingPaisa(db, chg.id);
+              const isSelected = activeCharge?.id === chg.id;
+              const statusWord =
+                remaining === 0
+                  ? t.moneyWords.jomaHoyeche
+                  : remaining < chg.amountPaisa
+                    ? t.moneyWords.angshik
+                    : t.moneyWords.baki;
+              const titleText =
+                chg.chargeType === 'opening_arrears'
+                  ? chg.label || t.actions.addOpeningArrears
+                  : formatMonthPeriod(chg.periodStart, lang);
+
+              return (
+                <button
+                  key={chg.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedChargeId(chg.id);
+                    if (remaining > 0) {
+                      setJomaInput(String(Math.floor(remaining / 100)));
+                    }
+                  }}
+                  className={`text-left rounded-2xl p-5 transition-all cursor-pointer ${
+                    isSelected ? 'card-physical-lifted' : 'card-physical hover:border-[#234C46]/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#234C46]">{titleText}</span>
+                    <span className="text-sm font-medium text-[#252A28]">{statusWord}</span>
+                  </div>
+                  <p className="text-2xl font-bold text-[#252A28] tabular-nums mt-2">
+                    {remaining > 0 ? formatTaka(remaining) : formatTaka(chg.amountPaisa)}
+                  </p>
+                  <p className="text-xs text-[#525B57] mt-1 tabular-nums">
+                    {t.moneyWords.pawna}: {formatTaka(chg.amountPaisa)} ·{' '}
+                    {formatDateBn(chg.dueDate, lang)}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Apply Advance button if tenant has অগ্রিম and an open charge */}
+        {advancePaisa > 0 && activeCharge && getChargeRemainingPaisa(db, activeCharge.id) > 0 && (
+          <div className="card-physical rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-base text-[#252A28]">
+              {lang === 'bn'
+                ? `${formatTaka(advancePaisa)} অগ্রিম জমা আছে — এই পাওনায় সমন্বয় করবেন?`
+                : `${formatTaka(advancePaisa)} advance available to apply to this charge.`}
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                const rem = getChargeRemainingPaisa(db, activeCharge.id);
+                const toApply = Math.min(advancePaisa, rem);
+                const next = applyAdvanceToCharge(db, {
+                  tenantId: tenant.id,
+                  chargeId: activeCharge.id,
+                  amountPaisa: toApply,
+                  effectiveDate: todayIsoDhaka(),
+                });
+                await onUpdateDb(next);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#234C46] text-white text-sm font-semibold cursor-pointer"
+            >
+              {lang === 'bn' ? 'অগ্রিম থেকে শোধ করুন' : 'Apply Advance'}
+            </button>
+          </div>
+        )}
+
+        {/* Payment Inputs + Deliberate জমা Drop Zone */}
+        {activeCharge && (
+          <div className="space-y-4">
+            <div className="card-physical rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="joma-amount-input" className="block text-sm font-medium text-[#252A28] mb-1">
+                  {lang === 'bn' ? 'জমা পরিমাণ (৳)' : 'Payment Amount (৳)'}
+                </label>
+                <input
+                  id="joma-amount-input"
+                  type="number"
+                  min="1"
+                  value={jomaInput}
+                  onChange={(e) => setJomaInput(e.target.value)}
+                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-xl font-bold text-[#252A28] tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="joma-method-select" className="block text-sm font-medium text-[#252A28] mb-1">
+                  {lang === 'bn' ? 'মাধ্যম (হাতে লেখা তথ্য)' : 'Method (Manual label)'}
+                </label>
+                <select
+                  id="joma-method-select"
+                  value={method}
+                  onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28]"
+                >
+                  {Object.entries(METHOD_LABELS[lang]).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="joma-ref-input" className="block text-sm font-medium text-[#252A28] mb-1">
+                  {lang === 'bn' ? 'রেফারেন্স / নোট (ঐচ্ছিক)' : 'Reference (Optional)'}
+                </label>
+                <input
+                  id="joma-ref-input"
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: রসিদ নং' : 'Receipt no.'}
+                  className="w-full min-h-[48px] px-3 rounded-xl border border-[#234C46]/25 bg-[#F3F0E8]/40 text-[#252A28]"
+                />
+              </div>
+            </div>
+
+            <DeliberateDropDeck
+              testId="joma-drop-deck"
+              sentence={paymentSentence}
+              cardTitle={t.moneyWords.joma}
+              cardSubtitle={`${tenant.fullName} · ${METHOD_LABELS[lang][method]}`}
+              cardAmountText={
+                parsedJomaPaisa && parsedJomaPaisa > 0 ? formatTaka(parsedJomaPaisa) : undefined
+              }
+              zoneLabel={t.actions.saveDropZone}
+              missedMessage={t.hints.missedDrop}
+              waitingMessage={t.hints.saving}
+              keyboardButtonLabel={t.actions.saveDropZone}
+              reducedMotion={reducedMotion}
+              disabled={!parsedJomaPaisa || parsedJomaPaisa <= 0}
+              disabledReason={
+                lang === 'bn' ? 'আগে বৈধ টাকার পরিমাণ লিখুন' : 'Enter a valid amount first'
+              }
+              onCommit={async (idempotencyKey) => {
+                if (!parsedJomaPaisa || !activeCharge) return;
+                const result = recordChargePayment(db, {
+                  tenantId: tenant.id,
+                  targetChargeId: activeCharge.id,
+                  amountPaisa: parsedJomaPaisa,
+                  paymentDate: todayIsoDhaka(),
+                  method,
+                  reference,
+                  idempotencyKey,
+                });
+                await onUpdateDb(result.db);
+                if (!result.duplicateIgnored) {
+                  setLastReceiptMsg(
+                    result.advanceCreatedPaisa > 0
+                      ? lang === 'bn'
+                        ? `${formatTaka(result.allocatedPaisa)} ভাড়ায় জমা হয়েছে এবং ${formatTaka(
+                            result.advanceCreatedPaisa,
+                          )} অগ্রিম কার্ডে গেছে।`
+                        : `${formatTaka(result.allocatedPaisa)} applied to rent and ${formatTaka(
+                            result.advanceCreatedPaisa,
+                          )} saved as Advance.`
+                      : lang === 'bn'
+                        ? `${formatTaka(result.allocatedPaisa)} জমা হয়েছে। এখন কার্ড উল্টে রসিদ শেয়ার করতে পারেন।`
+                        : `${formatTaka(result.allocatedPaisa)} recorded. Flip the card to share statement.`,
+                  );
+                  setReference('');
+                }
+              }}
+            />
+
+            {lastReceiptMsg && (
+              <div
+                data-testid="payment-committed-receipt"
+                className="rounded-2xl bg-white border-2 border-[#234C46] p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <p className="text-base font-semibold text-[#234C46]">{lastReceiptMsg}</p>
+                <button
+                  type="button"
+                  onClick={() => setFlipped(true)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#234C46] text-white text-sm font-semibold cursor-pointer"
+                >
+                  {t.actions.flipToStatement}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Separate Security Deposit (জামানত) Drop Zone */}
+      {lease && (
+        <section className="space-y-3 pt-4 border-t border-[#234C46]/15">
+          <h3 className="text-lg font-bold text-[#252A28]">
+            {t.moneyWords.jamanot} ({lang === 'bn' ? 'ভাড়ার হিসাব থেকে আলাদা' : 'Separate from Rent'})
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <input
+              type="number"
+              min="1"
+              value={depositInput}
+              onChange={(e) => setDepositInput(e.target.value)}
+              placeholder={lang === 'bn' ? 'জামানতের পরিমাণ (৳)' : 'Deposit amount (৳)'}
+              className="min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-white text-lg font-semibold text-[#252A28] tabular-nums"
+            />
+            <select
+              value={depositMethod}
+              onChange={(e) => setDepositMethod(e.target.value as PaymentMethod)}
+              className="min-h-[48px] px-4 rounded-xl border border-[#234C46]/25 bg-white text-[#252A28]"
+            >
+              {Object.entries(METHOD_LABELS[lang]).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <DeliberateDropDeck
+            testId="jamanot-drop-deck"
+            sentence={
+              lang === 'bn'
+                ? 'জামানত শুধু জামানত কার্ডে যাবে — এটি কখনো ভাড়া আয় বা অগ্রিম নয়।'
+                : 'Security deposit goes only to the Deposit ledger — never rent income.'
+            }
+            cardTitle={t.moneyWords.jamanot}
+            cardSubtitle={tenant.fullName}
+            cardAmountText={
+              parseTakaInputToPaisa(depositInput)
+                ? formatTaka(parseTakaInputToPaisa(depositInput)!)
+                : undefined
+            }
+            zoneLabel={t.actions.depositDropZone}
+            missedMessage={t.hints.missedDrop}
+            waitingMessage={t.hints.saving}
+            keyboardButtonLabel={t.actions.depositDropZone}
+            reducedMotion={reducedMotion}
+            disabled={!parseTakaInputToPaisa(depositInput)}
+            disabledReason={lang === 'bn' ? 'জামানতের টাকা লিখুন' : 'Enter deposit amount'}
+            onCommit={async (idempotencyKey) => {
+              const paisa = parseTakaInputToPaisa(depositInput);
+              if (!paisa) return;
+              const res = recordSecurityDeposit(db, {
+                leaseId: lease.id,
+                tenantId: tenant.id,
+                amountPaisa: paisa,
+                effectiveDate: todayIsoDhaka(),
+                method: depositMethod,
+                idempotencyKey,
+              });
+              await onUpdateDb(res.db);
+              setDepositInput('');
+            }}
+          />
+        </section>
+      )}
+
+      {/* Posted Payments & Deliberate Reversal (ফেরত) */}
+      {tenantPayments.length > 0 && (
+        <section className="space-y-3 pt-4 border-t border-[#234C46]/15">
+          <h3 className="text-lg font-bold text-[#252A28]">
+            {lang === 'bn' ? 'পূর্বের জমা কার্ডসমূহ' : 'Posted Payment Cards'}
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {tenantPayments.map((pay) => {
+              const isReversed = pay.status === 'reversed';
+              const isSelectedForReversal = reversingPaymentId === pay.id;
+              return (
+                <div
+                  key={pay.id}
+                  className={`card-physical rounded-2xl p-4 space-y-2 ${
+                    isReversed ? 'opacity-65' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#234C46]">
+                      {isReversed ? t.moneyWords.ferot : t.moneyWords.jomaHoyeche}
+                    </span>
+                    <span className="text-xs text-[#525B57]">
+                      {formatDateBn(pay.paymentDate, lang)}
+                    </span>
+                  </div>
+                  <p className="text-xl font-bold text-[#252A28] tabular-nums">
+                    {formatTaka(pay.amountPaisa)}
+                  </p>
+                  <p className="text-xs text-[#525B57]">
+                    {METHOD_LABELS[lang][pay.method]}
+                    {pay.reference ? ` · ${pay.reference}` : ''}
+                  </p>
+                  {!isReversed && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReversingPaymentId(isSelectedForReversal ? null : pay.id)
+                      }
+                      className="min-h-[44px] w-full mt-2 px-3 py-1.5 rounded-xl border border-[#234C46]/30 text-sm font-semibold text-[#252A28] hover:bg-[#F3F0E8] cursor-pointer"
+                    >
+                      {isSelectedForReversal
+                        ? t.actions.cancel
+                        : lang === 'bn'
+                          ? 'ফেরত / বাতিল করুন'
+                          : 'Reverse Payment'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {reversingPaymentId && (
+            <DeliberateDropDeck
+              testId="reversal-drop-deck"
+              sentence={
+                lang === 'bn'
+                  ? 'ফেরত দিলে পুরনো কার্ডটি মুছবে না — শুধু ফেরত চিহ্নিত হয়ে বাকি ফিরে আসবে।'
+                  : 'Reversing keeps the original card marked reversed and restores unpaid বাকি.'
+              }
+              cardTitle={t.moneyWords.ferot}
+              cardSubtitle={tenant.fullName}
+              cardAmountText={formatTaka(
+                tenantPayments.find((p) => p.id === reversingPaymentId)?.amountPaisa ?? 0,
+              )}
+              zoneLabel={t.actions.reverseDropZone}
+              missedMessage={t.hints.missedDrop}
+              waitingMessage={t.hints.saving}
+              keyboardButtonLabel={t.actions.reverseDropZone}
+              reducedMotion={reducedMotion}
+              onCommit={async () => {
+                const next = reversePayment(db, reversingPaymentId, todayIsoDhaka());
+                await onUpdateDb(next);
+                setReversingPaymentId(null);
+              }}
+            />
+          )}
+        </section>
+      )}
+    </div>
+  );
+};
