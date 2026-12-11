@@ -9,7 +9,6 @@ import {
   sha256Hex,
   type EncryptedBackupEnvelope,
 } from '../core/crypto';
-import { formatDateBn, todayIsoDhaka } from '../core/format';
 import {
   deleteDriveBackupFile,
   downloadDriveBackupFile,
@@ -21,12 +20,32 @@ import {
   uploadEncryptedBackupToDrive,
   type DriveBackupFileItem,
 } from '../core/googleDrive';
-import { clearAllLedgerData } from '../core/accounting';
+import {
+  clearAllLedgerData,
+  deleteChargeCascade,
+  deleteExpense,
+  deleteLoanCascade,
+  deletePropertyCascade,
+  deleteTenantCascade,
+  deleteUnitCascade,
+} from '../core/accounting';
+import { formatDateBn, formatMonthPeriod, formatTaka, todayIsoDhaka } from '../core/format';
 import { COPY } from '../core/i18n';
+import { createSeedDatabase } from '../core/seed';
 import { getDeviceKeyBytes } from '../core/storage';
 import type { AppLanguage, EncryptedDocument, NibashDatabase } from '../core/types';
 import { DeliberateDropDeck } from './DeliberateDropDeck';
-import { Eraser, Eye, FileLock2, HardDriveDownload, ImagePlus, Lock, Trash2, UploadCloud } from 'lucide-react';
+import {
+  DatabaseZap,
+  Eraser,
+  Eye,
+  FileLock2,
+  HardDriveDownload,
+  ImagePlus,
+  Lock,
+  Trash2,
+  UploadCloud,
+} from 'lucide-react';
 
 interface MoreDeskProps {
   db: NibashDatabase;
@@ -81,11 +100,18 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
   );
   const [docStatus, setDocStatus] = useState<string | null>(null);
 
-  // App PIN Lock & Reset state
+  // App PIN Lock & Centralized Delete Center state
   const [pinInput, setPinInput] = useState('');
   const [pinStatus, setPinStatus] = useState<string | null>(null);
-  const [confirmResetLedger, setConfirmResetLedger] = useState(false);
-  const [resetDoneMsg, setResetDoneMsg] = useState<string | null>(null);
+  const [deleteCategory, setDeleteCategory] = useState<
+    'properties' | 'units' | 'tenants' | 'charges' | 'expenses' | 'loans' | 'reset'
+  >('properties');
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'property' | 'unit' | 'tenant' | 'charge' | 'expense' | 'loan' | 'reset_all' | 'load_sample';
+    id?: string;
+    label: string;
+  } | null>(null);
+  const [centerNotice, setCenterNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = initDriveAuth(
@@ -287,18 +313,18 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
 
   return (
     <div className="space-y-8" data-testid="more-desk">
-      {/* 1. Heavy Local Backup & Restore Card */}
-      <section className="card-block-teal rounded-3xl p-6 sm:p-8 space-y-5">
+      {/* 1. Heavy Local Backup & Restore Card (Transparent Glass Outer Tray) */}
+      <section className="glass-plate-ios p-5 sm:p-7 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-sm font-semibold text-[#234C46]">
+          <div className="title-plaque-25d px-4 py-2.5">
+            <p className="text-xs font-semibold text-[#234C46]">
               {lang === 'bn' ? 'ভারী সুরক্ষিত কার্ড' : 'Heavy Locked Card'}
             </p>
-            <h2 className="text-2xl font-bold text-[#153833] mt-1">
+            <h2 className="text-xl font-bold text-[#153833] mt-0.5">
               {lang === 'bn' ? 'পাসওয়ার্ড ব্যাকআপ ও পুনরুদ্ধার' : 'Encrypted Backup & Restore'}
             </h2>
           </div>
-          <p className="text-sm text-[#2D4A45]">
+          <p className="title-plaque-25d px-3.5 py-2 text-xs sm:text-sm text-[#2D4A45]">
             {lang === 'bn' ? 'শেষ ব্যাকআপ: ' : 'Last backup: '}
             <span className="font-semibold text-[#153833]">
               {db.owner.lastBackupAt
@@ -311,7 +337,7 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
         </div>
 
         {/* Ordinary Bengali warning printed on the card */}
-        <div className="rounded-2xl bg-[#FAF4E6] border border-[#234C46]/25 p-4 space-y-1.5 text-sm text-[#252A28]">
+        <div className="card-block-teal rounded-2xl p-4 space-y-1.5 text-sm text-[#153833]">
           <p>{t.hints.backupWarning}</p>
           <p className="font-semibold">{t.hints.forgotPasswordWarning}</p>
         </div>
@@ -496,14 +522,14 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
         {restoreSuccess && <p className="text-sm font-semibold text-[#144732]">{restoreSuccess}</p>}
       </section>
 
-      {/* 2. Google Drive Encrypted Backup Card */}
-      <section className="card-block-indigo rounded-3xl p-6 sm:p-8 space-y-5" data-testid="google-drive-card">
+      {/* 2. Google Drive Encrypted Backup Card (Transparent Glass Outer Tray) */}
+      <section className="glass-plate-ios p-5 sm:p-7 space-y-5" data-testid="google-drive-card">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
+          <div className="title-plaque-25d px-4 py-2.5">
             <h2 className="text-xl font-bold text-[#172347]">
               {lang === 'bn' ? 'গুগল ড্রাইভে এনক্রিপ্টেড ব্যাকআপ' : 'Google Drive Encrypted Backup'}
             </h2>
-            <p className="text-sm text-[#2F4580] mt-1">
+            <p className="text-xs sm:text-sm text-[#2F4580] mt-0.5">
               {lang === 'bn'
                 ? 'ড্রাইভে শুধু পাসওয়ার্ড-লক করা .nibash ফাইল যাবে — কোনো খোলা হিসাব বা NID নয়।'
                 : 'Only your password-encrypted .nibash archive is stored in Google Drive.'}
@@ -645,14 +671,14 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
         )}
       </section>
 
-      {/* 3. Encrypted Document Vault (Colorful Staggered Photo/Doc Cards) */}
-      <section className="card-block-amber rounded-3xl p-6 sm:p-8 space-y-5" data-testid="document-vault-section">
+      {/* 3. Encrypted Document Vault (Transparent Glass Outer Tray + Colorful Staggered Photocards) */}
+      <section className="glass-plate-ios p-5 sm:p-7 space-y-5" data-testid="document-vault-section">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
+          <div className="title-plaque-25d px-4 py-2.5">
             <h2 className="text-xl font-bold text-[#2E2005]">
               {lang === 'bn' ? 'এনক্রিপ্টেড নথিপত্র ও ফটোকার্ড' : 'Encrypted Documents & Photocards'}
             </h2>
-            <p className="text-sm text-[#5C410C] mt-1">
+            <p className="text-xs sm:text-sm text-[#5C410C] mt-0.5">
               {lang === 'bn'
                 ? 'ছবি বা PDF এখানে AES-256-GCM দিয়ে এনক্রিপ্টেড হয়ে থাকে — ফোনের গ্যালারি থেকে মুছলেও এখানে থাকবে।'
                 : 'Files are AES-256-GCM encrypted in app-private storage.'}
@@ -789,10 +815,12 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
       </section>
 
       {/* 4. Settings Card: Brand Logo, Language, Reduced Motion, Optional App PIN */}
-      <section className="card-block-plum rounded-3xl p-6 sm:p-8 space-y-5">
-        <h2 className="text-xl font-bold text-[#2E1A47]">
-          {lang === 'bn' ? 'সেটিংস, নিজস্ব লোগো ও সহজ ব্যবহার' : 'Preferences, Logo & App Lock'}
-        </h2>
+      <section className="glass-plate-ios p-5 sm:p-7 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="title-plaque-25d px-4 py-2 text-xl font-bold text-[#2E1A47]">
+            {lang === 'bn' ? 'সেটিংস, নিজস্ব লোগো ও সহজ ব্যবহার' : 'Preferences, Logo & App Lock'}
+          </h2>
+        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
           {/* Custom Brand Logo Slot */}
@@ -951,72 +979,225 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           </div>
         </div>
 
-        <p className="text-xs text-[#432B66]">{t.hints.offlinePrivateNote}</p>
+        <p className="title-plaque-25d px-4 py-2 text-xs text-[#432B66] inline-block">
+          {t.hints.offlinePrivateNote}
+        </p>
       </section>
 
-      {/* 5. Start Empty / Wipe All Ledger Data Card */}
+      {/* 5. Centralized Delete, Empty Reset & Smart Testing Control Center */}
       <section
-        className="card-block-coral rounded-3xl p-6 sm:p-8 space-y-4"
-        data-testid="more-reset-ledger-card"
+        className="glass-plate-ios p-5 sm:p-7 space-y-5"
+        data-testid="central-delete-center"
       >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="title-plaque-25d px-4 py-2.5">
             <h2 className="text-xl font-bold text-[#4C190E]">
               {lang === 'bn'
-                ? 'সব তথ্য মুছে খালি খাতা শুরু করুন'
-                : 'Clear All Data & Start Empty Ledger'}
+                ? 'তথ্য মুছুন ও টেস্টিং নিয়ন্ত্রণ কেন্দ্র'
+                : 'Delete & Testing Control Center'}
             </h2>
-            <p className="text-sm text-[#6A2617] mt-1">
+            <p className="text-xs sm:text-sm text-[#6A2617] mt-0.5">
               {lang === 'bn'
-                ? 'উদাহরণ বা বর্তমান সব বাড়ি, ইউনিট, মানুষ, পাওনা, জমা, খরচ ও লোন মুছে শূন্য (৳0) থেকে নিজের হিসাব শুরু করুন। লোগো, ভাষা ও পিন লক অক্ষত থাকবে।'
-                : 'Wipes all properties, units, people, charges, payments, expenses, and loans so you can start completely fresh.'}
+                ? 'সব বাড়ি, ইউনিট, মানুষ, পাওনা, খরচ বা লোন এখান থেকে নিশ্চিত করে মুছুন। মূল পেজে ভুল করে ডিলিট হওয়ার ঝুঁকি নেই।'
+                : 'Delete buildings, units, tenants, charges, expenses, or loans safely from one place with confirmation.'}
             </p>
           </div>
-
-          {!confirmResetLedger && (
-            <button
-              type="button"
-              data-testid="more-clear-all-btn"
-              onClick={() => {
-                setConfirmResetLedger(true);
-                setResetDoneMsg(null);
-              }}
-              className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#6A2617] text-white text-sm font-semibold hover:bg-[#521C11] cursor-pointer"
-            >
-              <Eraser className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'সব তথ্য মুছে খালি করুন' : 'Clear All Data'}</span>
-            </button>
-          )}
         </div>
 
-        {confirmResetLedger && (
-          <div className="rounded-2xl bg-[#FAF4E6] border border-[#6A2617]/30 p-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-bold text-[#4C190E]">
-              {lang === 'bn'
-                ? 'আপনি কি নিশ্চিত? মুছে ফেললে বর্তমান সব বাড়ি, ভাড়াটিয়া, খরচ ও লোনের তথ্য খালি হয়ে যাবে।'
-                : 'Are you sure? All buildings, tenants, payments, expenses, and loans will be erased.'}
-            </p>
+        {/* Smart Testing Controls: Show/Hide Quick Reset in Header + Load Sample for Testing */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="card-block-amber rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-[#2E2005]">
+                {lang === 'bn' ? 'উপরের হেডারে দ্রুত রিসেট বাটন' : 'Quick Reset Button in Header'}
+              </p>
+              <p className="text-xs text-[#5C410C]">
+                {lang === 'bn'
+                  ? 'টেস্টিং শেষ হলে বন্ধ করে দিলে উপরের "রিসেট" বাটন অদৃশ্য হয়ে যাবে।'
+                  : 'Hide the top header Reset button once you finish testing.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="more-toggle-header-reset-btn"
+              onClick={() =>
+                onUpdateDb({
+                  ...db,
+                  owner: {
+                    ...db.owner,
+                    showTestingReset: db.owner.showTestingReset === false ? true : false,
+                  },
+                })
+              }
+              className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer shrink-0 ${
+                db.owner.showTestingReset !== false
+                  ? 'bg-[#234C46] text-white'
+                  : 'bg-[#FAF4E6] border border-[#234C46]/30 text-[#252A28]'
+              }`}
+            >
+              {db.owner.showTestingReset !== false
+                ? lang === 'bn'
+                  ? 'দেখানো হচ্ছে (বন্ধ করতে চাপুন)'
+                  : 'Shown (Click to Hide)'
+                : lang === 'bn'
+                  ? 'লুকানো আছে (চালু করতে চাপুন)'
+                  : 'Hidden (Click to Show)'}
+            </button>
+          </div>
+
+          <div className="card-block-teal rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-[#153833]">
+                {lang === 'bn' ? 'টেস্টিংয়ের জন্য নমুনা ডেটা' : 'Sample Data for Testing'}
+              </p>
+              <p className="text-xs text-[#2D4A45]">
+                {lang === 'bn'
+                  ? 'হিসাব পরীক্ষা করতে চাইলে নমুনা বাড়ি-ভাড়া লোড করুন, পরে রিসেট করে খালি করতে পারবেন।'
+                  : 'Load sample data for quick testing, then reset anytime.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="more-load-sample-btn"
+              onClick={() =>
+                setPendingDelete({
+                  kind: 'load_sample',
+                  label: lang === 'bn' ? 'নমুনা হিসাব ডেটা' : 'sample test data',
+                })
+              }
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#234C46] text-xs font-bold text-[#234C46] hover:bg-[#EFE2C6] cursor-pointer shrink-0"
+            >
+              <DatabaseZap className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'নমুনা লোড করুন' : 'Load Sample'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Category Selector Tabs for Centralized Delete */}
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              { key: 'properties', label: `${lang === 'bn' ? 'বাড়ি' : 'Buildings'} (${db.properties.length})` },
+              { key: 'units', label: `${lang === 'bn' ? 'ইউনিট' : 'Units'} (${db.units.length})` },
+              { key: 'tenants', label: `${lang === 'bn' ? 'মানুষ' : 'Tenants'} (${db.tenants.length})` },
+              { key: 'charges', label: `${lang === 'bn' ? 'পাওনা' : 'Charges'} (${db.charges.length})` },
+              { key: 'expenses', label: `${lang === 'bn' ? 'খরচ' : 'Expenses'} (${db.expenses.length})` },
+              { key: 'loans', label: `${lang === 'bn' ? 'লোন' : 'Loans'} (${db.loans.length})` },
+              { key: 'reset', label: lang === 'bn' ? 'সব মুছুন / রিসেট' : 'Clear All' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              data-testid={`delete-tab-${tab.key}`}
+              onClick={() => {
+                setDeleteCategory(tab.key);
+                setPendingDelete(null);
+                setCenterNotice(null);
+              }}
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+                deleteCategory === tab.key
+                  ? 'bg-[#6A2617] text-white shadow-sm'
+                  : 'bg-[#FAF4E6] border border-[#234C46]/25 text-[#252A28] hover:bg-[#EFE2C6]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Explicit Confirmation Box for ANY Delete or Reset Action */}
+        {pendingDelete && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="central-delete-confirm-box"
+            className="card-block-coral rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4"
+          >
+            <div>
+              <p className="text-base font-bold text-[#4C190E]">
+                {pendingDelete.kind === 'load_sample'
+                  ? lang === 'bn'
+                    ? 'আপনি কি টেস্টিংয়ের জন্য নমুনা বাড়ি-ভাড়ার ডেটা লোড করতে চান?'
+                    : 'Load sample data for testing?'
+                  : pendingDelete.kind === 'reset_all'
+                    ? lang === 'bn'
+                      ? 'আপনি কি নিশ্চিতভাবে সম্পূর্ণ খাতা মুছে শূন্য (৳0) করতে চান?'
+                      : 'Are you sure you want to wipe the entire ledger to empty?'
+                    : lang === 'bn'
+                      ? `আপনি কি নিশ্চিতভাবে "${pendingDelete.label}" স্থায়ীভাবে মুছে ফেলতে চান?`
+                      : `Permanently delete "${pendingDelete.label}"?`}
+              </p>
+              <p className="text-xs text-[#6A2617] mt-0.5">
+                {pendingDelete.kind === 'load_sample'
+                  ? lang === 'bn'
+                    ? 'পরে যেকোনো সময় "সব মুছুন / রিসেট" বা উপরের "রিসেট" বাটন দিয়ে খালি করতে পারবেন।'
+                    : 'You can reset it back to empty anytime.'
+                  : lang === 'bn'
+                    ? 'মুছে ফেললে সংশ্লিষ্ট হিসাব থেকেও এটি বাদ যাবে।'
+                    : 'This will remove the selected record and update summaries.'}
+              </p>
+            </div>
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                data-testid="more-confirm-clear-all-btn"
+                data-testid="central-delete-confirm-yes"
                 onClick={async () => {
-                  await onUpdateDb(clearAllLedgerData(db));
-                  setConfirmResetLedger(false);
-                  setResetDoneMsg(
-                    lang === 'bn'
-                      ? 'সব তথ্য মুছে খাতা খালি করা হয়েছে। এখন শূন্য থেকে নিজের হিসাব যোগ করতে পারেন।'
-                      : 'All ledger data cleared. You now have a clean empty slate.',
-                  );
+                  const p = pendingDelete;
+                  setPendingDelete(null);
+                  if (p.kind === 'property' && p.id) {
+                    await onUpdateDb(deletePropertyCascade(db, p.id));
+                    setCenterNotice(lang === 'bn' ? `"${p.label}" মুছে ফেলা হয়েছে।` : 'Deleted.');
+                  } else if (p.kind === 'unit' && p.id) {
+                    await onUpdateDb(deleteUnitCascade(db, p.id));
+                    setCenterNotice(lang === 'bn' ? `"${p.label}" মুছে ফেলা হয়েছে।` : 'Deleted.');
+                  } else if (p.kind === 'tenant' && p.id) {
+                    await onUpdateDb(deleteTenantCascade(db, p.id));
+                    setCenterNotice(lang === 'bn' ? `"${p.label}" মুছে ফেলা হয়েছে।` : 'Deleted.');
+                  } else if (p.kind === 'charge' && p.id) {
+                    await onUpdateDb(deleteChargeCascade(db, p.id));
+                    setCenterNotice(lang === 'bn' ? `"${p.label}" মুছে ফেলা হয়েছে।` : 'Deleted.');
+                  } else if (p.kind === 'expense' && p.id) {
+                    await onUpdateDb(deleteExpense(db, p.id));
+                    setCenterNotice(lang === 'bn' ? `"${p.label}" মুছে ফেলা হয়েছে।` : 'Deleted.');
+                  } else if (p.kind === 'loan' && p.id) {
+                    await onUpdateDb(deleteLoanCascade(db, p.id));
+                    setCenterNotice(lang === 'bn' ? `"${p.label}" মুছে ফেলা হয়েছে।` : 'Deleted.');
+                  } else if (p.kind === 'reset_all') {
+                    await onUpdateDb(clearAllLedgerData(db));
+                    setCenterNotice(
+                      lang === 'bn'
+                        ? 'সব তথ্য মুছে খাতা শূন্য (৳0) করা হয়েছে।'
+                        : 'All ledger data wiped clean.',
+                    );
+                  } else if (p.kind === 'load_sample') {
+                    const seeded = createSeedDatabase(db.owner.id);
+                    await onUpdateDb({
+                      ...seeded,
+                      owner: {
+                        ...seeded.owner,
+                        preferredLanguage: db.owner.preferredLanguage,
+                        logoDataUrl: db.owner.logoDataUrl,
+                        pinHash: db.owner.pinHash,
+                        reducedMotion: db.owner.reducedMotion,
+                        showTestingReset: db.owner.showTestingReset,
+                      },
+                    });
+                    setCenterNotice(
+                      lang === 'bn'
+                        ? 'টেস্টিংয়ের জন্য নমুনা বাড়ি-ভাড়া লোড হয়েছে।'
+                        : 'Sample data loaded.',
+                    );
+                  }
                 }}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6A2617] text-white text-sm font-semibold cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#6A2617] text-white text-xs sm:text-sm font-bold cursor-pointer"
               >
-                {lang === 'bn' ? 'হ্যাঁ, সব মুছে শূন্য করুন' : 'Yes, Wipe Everything'}
+                {lang === 'bn' ? 'হ্যাঁ, নিশ্চিত করুন' : 'Yes, Confirm'}
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmResetLedger(false)}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#EFE2C6] border border-[#234C46]/25 text-sm font-medium text-[#252A28] cursor-pointer"
+                onClick={() => setPendingDelete(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-xs sm:text-sm font-semibold text-[#252A28] cursor-pointer"
               >
                 {t.actions.cancel}
               </button>
@@ -1024,7 +1205,253 @@ export const MoreDesk: React.FC<MoreDeskProps> = ({
           </div>
         )}
 
-        {resetDoneMsg && <p className="text-sm font-semibold text-[#144732]">{resetDoneMsg}</p>}
+        {centerNotice && (
+          <p className="title-plaque-25d px-4 py-2 text-sm font-bold text-[#144732] inline-block">
+            {centerNotice}
+          </p>
+        )}
+
+        {/* Item Lists per Selected Category */}
+        <div className="space-y-2.5">
+          {deleteCategory === 'properties' &&
+            (db.properties.length === 0 ? (
+              <p className="card-physical rounded-xl p-4 text-sm text-[#525B57] text-center">
+                {t.empty.buildings}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {db.properties.map((prop) => (
+                  <div
+                    key={prop.id}
+                    className="card-physical rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-bold text-[#252A28]">{prop.name}</p>
+                      <p className="text-xs text-[#525B57]">{prop.area}</p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`central-del-prop-${prop.id}`}
+                      onClick={() =>
+                        setPendingDelete({ kind: 'property', id: prop.id, label: prop.name })
+                      }
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-xs font-bold text-[#6A2617] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))}
+
+          {deleteCategory === 'units' &&
+            (db.units.length === 0 ? (
+              <p className="card-physical rounded-xl p-4 text-sm text-[#525B57] text-center">
+                {t.empty.units}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {db.units.map((u) => {
+                  const prop = db.properties.find((p) => p.id === u.propertyId);
+                  const label = `${prop?.name ?? ''} · ${u.unitCode}`;
+                  return (
+                    <div
+                      key={u.id}
+                      className="card-physical rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-bold text-[#252A28]">{label}</p>
+                        <p className="text-xs text-[#525B57]">{u.floorLabel}</p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`central-del-unit-${u.id}`}
+                        onClick={() => setPendingDelete({ kind: 'unit', id: u.id, label })}
+                        className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-xs font-bold text-[#6A2617] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+
+          {deleteCategory === 'tenants' &&
+            (db.tenants.length === 0 ? (
+              <p className="card-physical rounded-xl p-4 text-sm text-[#525B57] text-center">
+                {t.empty.tenants}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {db.tenants.map((ten) => (
+                  <div
+                    key={ten.id}
+                    className="card-physical rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-bold text-[#252A28]">{ten.fullName}</p>
+                      <p className="text-xs text-[#525B57] tabular-nums">{ten.phone}</p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`central-del-tenant-${ten.id}`}
+                      onClick={() =>
+                        setPendingDelete({ kind: 'tenant', id: ten.id, label: ten.fullName })
+                      }
+                      className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-xs font-bold text-[#6A2617] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))}
+
+          {deleteCategory === 'charges' &&
+            (db.charges.length === 0 ? (
+              <p className="card-physical rounded-xl p-4 text-sm text-[#525B57] text-center">
+                {t.empty.charges}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {db.charges.map((chg) => {
+                  const ten = db.tenants.find((x) => x.id === chg.tenantId);
+                  const title =
+                    chg.chargeType === 'opening_arrears'
+                      ? chg.label || t.actions.addOpeningArrears
+                      : formatMonthPeriod(chg.periodStart, lang);
+                  const label = `${ten?.fullName ?? ''} · ${title} (${formatTaka(chg.amountPaisa)})`;
+                  return (
+                    <div
+                      key={chg.id}
+                      className="card-physical rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#252A28] truncate">{ten?.fullName ?? ''}</p>
+                        <p className="text-xs text-[#525B57] tabular-nums">
+                          {title} · {formatTaka(chg.amountPaisa)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`central-del-charge-${chg.id}`}
+                        onClick={() => setPendingDelete({ kind: 'charge', id: chg.id, label })}
+                        className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-xs font-bold text-[#6A2617] cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+
+          {deleteCategory === 'expenses' &&
+            (db.expenses.length === 0 ? (
+              <p className="card-physical rounded-xl p-4 text-sm text-[#525B57] text-center">
+                {lang === 'bn' ? 'কোনো খরচ লেখা নেই।' : 'No expenses recorded.'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {db.expenses.map((exp) => {
+                  const label = `${exp.payee} (${formatTaka(exp.amountPaisa)})`;
+                  return (
+                    <div
+                      key={exp.id}
+                      className="card-physical rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-bold text-[#252A28]">{exp.payee}</p>
+                        <p className="text-xs text-[#525B57] tabular-nums">
+                          {exp.category} · {formatTaka(exp.amountPaisa)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`central-del-exp-${exp.id}`}
+                        onClick={() => setPendingDelete({ kind: 'expense', id: exp.id, label })}
+                        className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-xs font-bold text-[#6A2617] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+
+          {deleteCategory === 'loans' &&
+            (db.loans.length === 0 ? (
+              <p className="card-physical rounded-xl p-4 text-sm text-[#525B57] text-center">
+                {t.empty.loans}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {db.loans.map((loan) => {
+                  const label = `${loan.personName} (${formatTaka(loan.principalPaisa)})`;
+                  return (
+                    <div
+                      key={loan.id}
+                      className="card-physical rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-bold text-[#252A28]">{loan.personName}</p>
+                        <p className="text-xs text-[#525B57] tabular-nums">
+                          {formatTaka(loan.principalPaisa)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`central-del-loan-${loan.id}`}
+                        onClick={() => setPendingDelete({ kind: 'loan', id: loan.id, label })}
+                        className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-xs font-bold text-[#6A2617] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+
+          {deleteCategory === 'reset' && (
+            <div className="card-block-coral rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-base font-bold text-[#4C190E]">
+                  {lang === 'bn'
+                    ? 'পুরো হিসাবখাতা মুছে নতুন খালি খাতা শুরু করুন'
+                    : 'Reset & Empty Entire Ledger'}
+                </p>
+                <p className="text-xs text-[#6A2617] mt-0.5">
+                  {lang === 'bn'
+                    ? 'সব বাড়ি, ইউনিট, মানুষ, ভাড়া, খরচ ও লোন মুছে যাবে; লোগো ও পিন লক ঠিক থাকবে।'
+                    : 'Clears all records while keeping logo, language, and PIN.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="more-clear-all-btn"
+                onClick={() =>
+                  setPendingDelete({
+                    kind: 'reset_all',
+                    label: lang === 'bn' ? 'পুরো হিসাবখাতা' : 'entire ledger',
+                  })
+                }
+                className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#6A2617] text-white text-sm font-bold cursor-pointer"
+              >
+                <Eraser className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'সব তথ্য মুছে খালি করুন' : 'Clear All Data'}</span>
+              </button>
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );

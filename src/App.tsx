@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { addOpeningArrearsCharge } from './core/accounting';
+import { addOpeningArrearsCharge, clearAllLedgerData } from './core/accounting';
 import { hashPin } from './core/crypto';
 import { todayIsoDhaka } from './core/format';
 import { COPY } from './core/i18n';
@@ -15,7 +15,7 @@ import {
   setAmbientMusicEnabled,
   startAmbientMusic,
 } from './physics/tactileAudio';
-import { Lock, Upload, Volume2, VolumeX } from 'lucide-react';
+import { Lock, RotateCcw, Upload, Volume2, VolumeX } from 'lucide-react';
 
 import bgHome from './assets/images/desk_bg_home_1796984812760.jpg';
 import bgBuildings from './assets/images/desk_bg_buildings_1796984814333.jpg';
@@ -42,6 +42,7 @@ export function App() {
   const [pinError, setPinError] = useState<string | null>(null);
   const [systemReducedMotion, setSystemReducedMotion] = useState(false);
   const [musicOn, setMusicOn] = useState(true);
+  const [confirmHeaderReset, setConfirmHeaderReset] = useState(false);
 
   useEffect(() => {
     const startOnGesture = () => {
@@ -177,13 +178,15 @@ export function App() {
     ? db.tenants.find((ten) => ten.id === activeTenantId) ?? null
     : null;
 
-  const deckMarks: Array<{ key: DeskKey; label: string }> = [
-    { key: 'home', label: t.desks.home },
-    { key: 'buildings', label: t.desks.buildings },
-    { key: 'tenants', label: t.desks.tenants },
-    { key: 'loans', label: t.desks.loans },
-    { key: 'more', label: t.desks.more },
+  const deckMarks: Array<{ key: DeskKey; label: string; tabClass: string }> = [
+    { key: 'home', label: t.desks.home, tabClass: 'tab-25d-home' },
+    { key: 'buildings', label: t.desks.buildings, tabClass: 'tab-25d-buildings' },
+    { key: 'tenants', label: t.desks.tenants, tabClass: 'tab-25d-tenants' },
+    { key: 'loans', label: t.desks.loans, tabClass: 'tab-25d-loans' },
+    { key: 'more', label: t.desks.more, tabClass: 'tab-25d-more' },
   ];
+
+  const showQuickReset = db.owner.showTestingReset !== false;
 
   const openTenantCard = (tenantId: string) => {
     setActiveTenantId(tenantId);
@@ -211,12 +214,12 @@ export function App() {
         />
       </div>
 
-      {/* Centered Brand + Logo Slot Header */}
-      <header className="sticky top-0 z-30 bg-[#EFE6D2]/88 backdrop-blur-md border-b border-[#234C46]/18 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-          {/* Left Zone: Desktop Navigation Marks */}
+      {/* Centered 2.5D Brand Plaque + Colorful 2.5D Tab Navigation Header */}
+      <header className="sticky top-0 z-30 bg-white/15 backdrop-blur-[5px] border-b border-white/40 shadow-sm">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-[68px] grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
+          {/* Left Zone: Desktop 2.5D Colorful Navigation Blocks */}
           <div className="flex items-center">
-            <nav aria-label="Desks" className="hidden md:flex items-center gap-1 lg:gap-2">
+            <nav aria-label="Desks" className="hidden md:flex items-center gap-2">
               {deckMarks.map((mark) => {
                 const isActive = desk === mark.key;
                 return (
@@ -228,11 +231,9 @@ export function App() {
                       setDesk(mark.key);
                       if (mark.key !== 'tenants') setActiveTenantId(null);
                     }}
-                    className={`min-h-[40px] px-3 py-1.5 text-sm lg:text-base font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
-                      isActive
-                        ? 'border-[#234C46] text-[#234C46] font-bold'
-                        : 'border-transparent text-[#464F4B] hover:text-[#234C46]'
-                    }`}
+                    className={`tab-25d-base ${mark.tabClass} ${
+                      isActive ? 'tab-25d-active font-bold' : 'opacity-90 font-semibold'
+                    } min-h-[40px] px-3.5 py-1.5 text-sm lg:text-[15px] whitespace-nowrap shrink-0 cursor-pointer`}
                   >
                     {mark.label}
                   </button>
@@ -241,12 +242,12 @@ export function App() {
             </nav>
           </div>
 
-          {/* Center Zone: Dedicated Logo Slot + Centered NibashFlow Title */}
-          <div className="justify-self-center flex items-center gap-2.5 shrink-0">
+          {/* Center Zone: 2.5D Brand Title Plaque + Logo Upload Slot */}
+          <div className="justify-self-center flex items-center gap-2 shrink-0 brand-plaque-25d px-3 py-1.5">
             <label
               title={lang === 'bn' ? 'নিজস্ব লোগো বসান' : 'Upload custom logo'}
               data-testid="brand-logo-slot"
-              className="w-10 h-10 rounded-xl border border-dashed border-[#234C46]/45 bg-[#FAF3E3] hover:border-[#234C46] flex items-center justify-center overflow-hidden cursor-pointer shadow-sm shrink-0 transition-colors"
+              className="w-9 h-9 rounded-lg border border-dashed border-white/60 bg-white/15 hover:bg-white/25 flex items-center justify-center overflow-hidden cursor-pointer shrink-0 transition-colors"
             >
               {db.owner.logoDataUrl ? (
                 <img
@@ -255,9 +256,9 @@ export function App() {
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <span className="flex flex-col items-center justify-center text-[#234C46] leading-none">
+                <span className="flex flex-col items-center justify-center text-white leading-none">
                   <Upload className="w-3.5 h-3.5 mb-0.5" />
-                  <span className="text-[9px] font-bold">{lang === 'bn' ? 'লোগো' : 'Logo'}</span>
+                  <span className="text-[8px] font-bold">{lang === 'bn' ? 'লোগো' : 'Logo'}</span>
                 </span>
               )}
               <input
@@ -276,14 +277,26 @@ export function App() {
                 setDesk('home');
                 setActiveTenantId(null);
               }}
-              className="text-xl sm:text-2xl font-bold text-[#234C46] whitespace-nowrap shrink-0 tracking-tight"
+              className="text-lg sm:text-xl font-bold text-white whitespace-nowrap shrink-0 tracking-tight pr-1"
             >
               {t.appName}
             </a>
           </div>
 
-          {/* Right Zone: Ambient Music Control */}
-          <div className="justify-self-end flex items-center gap-3 shrink-0">
+          {/* Right Zone: Hideable Testing Reset + Ambient Music 2.5D Blocks */}
+          <div className="justify-self-end flex items-center gap-2 shrink-0">
+            {showQuickReset && (
+              <button
+                type="button"
+                data-testid="header-quick-reset-btn"
+                onClick={() => setConfirmHeaderReset((v) => !v)}
+                className="tab-25d-base tab-25d-buildings min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'রিসেট' : 'Reset'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="ambient-music-toggle"
@@ -302,13 +315,52 @@ export function App() {
                 setMusicOn(next);
                 setAmbientMusicEnabled(next);
               }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-xs font-semibold text-[#234C46] hover:border-[#234C46] whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              className="tab-25d-base tab-25d-tenants min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {musicOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              {musicOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
               <span>{lang === 'bn' ? 'সংগীত' : 'Music'}</span>
             </button>
           </div>
         </div>
+
+        {/* Confirm Testing Reset Drawer inside Header */}
+        {confirmHeaderReset && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-3">
+            <div
+              role="dialog"
+              aria-modal="true"
+              data-testid="header-reset-confirm-box"
+              className="card-block-coral rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <p className="text-xs sm:text-sm font-bold text-[#4C190E]">
+                {lang === 'bn'
+                  ? 'সব বাড়ি, ইউনিট, মানুষ, ভাড়া, খরচ ও লোন মুছে একদম খালি খাতা রিসেট করবেন? (পরে আরও > সেটিংস থেকে এই রিসেট বাটন লুকিয়ে রাখতে পারবেন)'
+                  : 'Reset entire ledger to empty? (You can hide this Reset button later in More > Settings)'}
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="header-reset-confirm-yes"
+                  onClick={async () => {
+                    await updateDb(clearAllLedgerData(db));
+                    setConfirmHeaderReset(false);
+                    setActiveTenantId(null);
+                  }}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#6A2617] text-white text-xs font-bold cursor-pointer"
+                >
+                  {lang === 'bn' ? 'হ্যাঁ, রিসেট করুন' : 'Yes, Reset'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmHeaderReset(false)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-xs font-semibold text-[#252A28] cursor-pointer"
+                >
+                  {t.actions.cancel}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Physical Desk Canvas */}
@@ -390,10 +442,10 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Compact Deck Marks (under 15% height cap) */}
+      {/* Mobile 2.5D Colorful Deck Marks on Transparent Glass Bar */}
       <nav
         aria-label="Mobile Desks"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#EFE6D2]/94 backdrop-blur-md border-t border-[#234C46]/18 px-2 py-1.5 flex items-center justify-around"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/18 backdrop-blur-[5px] border-t border-white/45 px-2 py-2 flex items-center justify-around gap-1.5"
       >
         {deckMarks.map((mark) => {
           const isActive = desk === mark.key;
@@ -406,11 +458,9 @@ export function App() {
                 setDesk(mark.key);
                 if (mark.key !== 'tenants') setActiveTenantId(null);
               }}
-              className={`min-h-[44px] px-2.5 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer border-b-2 ${
-                isActive
-                  ? 'border-[#234C46] text-[#234C46] font-bold'
-                  : 'border-transparent text-[#525B57]'
-              }`}
+              className={`tab-25d-base ${mark.tabClass} ${
+                isActive ? 'tab-25d-active font-bold' : 'opacity-90 font-semibold'
+              } flex-1 min-h-[42px] px-1.5 py-1.5 text-xs whitespace-nowrap cursor-pointer text-center`}
             >
               {mark.label}
             </button>

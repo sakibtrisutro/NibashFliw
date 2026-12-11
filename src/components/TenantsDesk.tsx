@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   addTenantPrepaidOnboarding,
-  deleteTenantCascade,
   getTenantAdvancePaisa,
   getTenantBakiPaisa,
 } from '../core/accounting';
@@ -16,7 +15,7 @@ import { COPY } from '../core/i18n';
 import { getDeviceKeyBytes } from '../core/storage';
 import type { AppLanguage, NibashDatabase, Tenant } from '../core/types';
 import { CardDeskSurface, type DeskCardDescriptor } from './PhysicalCard';
-import { Layers, Plus, Shuffle, Trash2 } from 'lucide-react';
+import { Layers, Plus, Shuffle } from 'lucide-react';
 
 interface TenantsDeskProps {
   db: NibashDatabase;
@@ -48,7 +47,6 @@ export const TenantsDesk: React.FC<TenantsDeskProps> = ({
   const [spreadSeed, setSpreadSeed] = useState(0);
   const [awakeLimit, setAwakeLimit] = useState(AWAKE_BATCH_SIZE);
   const [showAddTenant, setShowAddTenant] = useState(false);
-  const [confirmDeleteTenantId, setConfirmDeleteTenantId] = useState<string | null>(null);
 
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -111,23 +109,10 @@ export const TenantsDesk: React.FC<TenantsDeskProps> = ({
       testId: `tenant-card-${tenant.id}`,
       render: ({ isDragging }) => (
         <div
-          className={`relative w-full h-full flex flex-col items-center justify-center text-center rounded-2xl p-5 transition-all ${paletteClass} ${
+          className={`w-full h-full flex flex-col items-center justify-center text-center rounded-2xl p-5 transition-all ${paletteClass} ${
             isDragging ? 'ring-2 ring-[#234C46] shadow-2xl' : ''
           }`}
         >
-          <button
-            type="button"
-            data-nested-action="true"
-            data-testid={`delete-tenant-btn-${tenant.id}`}
-            aria-label={lang === 'bn' ? `${tenant.fullName} মুছুন` : `Delete ${tenant.fullName}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirmDeleteTenantId(tenant.id);
-            }}
-            className="absolute top-2.5 right-2.5 w-7 h-7 rounded-lg bg-[#FAF4E6]/85 border border-[#6A2617]/25 text-[#6A2617] hover:bg-[#FCE3DB] flex items-center justify-center cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
           <p className="text-xs font-medium text-[#3F4643]">
             {property && unit
               ? `${property.name} · ${unit.unitCode}`
@@ -165,12 +150,12 @@ export const TenantsDesk: React.FC<TenantsDeskProps> = ({
 
   return (
     <div className="space-y-6" data-testid="tenants-desk">
-      <div className="desk-header-plaque rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-[#252A28]">
+      <div className="desk-header-plaque rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="title-plaque-25d px-4 py-2">
+          <h2 className="text-lg sm:text-xl font-bold text-[#1A2220]">
             {lang === 'bn' ? 'মানুষ — ভাড়াটিয়া কার্ডের স্তূপ' : 'Tenants Pile'}
           </h2>
-          <p className="text-sm text-[#434B48]">
+          <p className="text-xs text-[#434B48]">
             {lang === 'bn'
               ? 'কার্ডে চাপ দিলে সামনের ও পেছনের (হিসাব পাতা) পিঠ খুলবে।'
               : 'Select a tenant card to collect rent or flip to their statement.'}
@@ -434,42 +419,11 @@ export const TenantsDesk: React.FC<TenantsDeskProps> = ({
         </form>
       )}
 
-      {confirmDeleteTenantId && (
-        <div
-          data-testid="confirm-delete-tenant-box"
-          className="card-block-coral rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4"
-        >
-          <p className="text-base font-bold text-[#4C190E]">
-            {lang === 'bn'
-              ? `"${db.tenants.find((x) => x.id === confirmDeleteTenantId)?.fullName ?? ''}" ও এর সব ভাড়া/অগ্রিম হিসাব মুছে ফেলবেন? (থাকলে ইউনিটটি খালি হয়ে যাবে)`
-              : 'Permanently delete this person and free any occupied unit?'}
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              data-testid="confirm-delete-tenant-yes"
-              onClick={async () => {
-                await onUpdateDb(deleteTenantCascade(db, confirmDeleteTenantId));
-                setConfirmDeleteTenantId(null);
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6A2617] text-white text-sm font-bold cursor-pointer"
-            >
-              {lang === 'bn' ? 'হ্যাঁ, মানুষ মুছুন' : 'Confirm Delete'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteTenantId(null)}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6] text-sm font-semibold cursor-pointer"
-            >
-              {t.actions.cancel}
-            </button>
-          </div>
-        </div>
-      )}
-
       {activeTenants.length === 0 ? (
-        <div className="card-block-amber rounded-2xl p-8 text-center text-[#5C410C] font-medium">
-          {t.empty.tenants}
+        <div className="glass-plate-ios p-8 text-center">
+          <div className="card-block-amber rounded-2xl p-6 max-w-md mx-auto text-[#5C410C] font-medium">
+            {t.empty.tenants}
+          </div>
         </div>
       ) : (
         <div className="desk-mat-25d rounded-3xl p-4 sm:p-5">

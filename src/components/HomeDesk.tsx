@@ -1,9 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
-  clearAllLedgerData,
   computeHomeTotals,
   computeHomeTotalsForMonth,
-  deleteExpense,
   generateMonthlyRentCharges,
   getTenantsWithBaki,
   recordPropertyExpense,
@@ -19,7 +17,7 @@ import {
 import { COPY, METHOD_LABELS } from '../core/i18n';
 import type { AppLanguage, NibashDatabase, PaymentMethod } from '../core/types';
 import { CardDeskSurface, type DeskCardDescriptor } from './PhysicalCard';
-import { Eraser, Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 interface HomeDeskProps {
   db: NibashDatabase;
@@ -50,10 +48,6 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
   const [expAmount, setExpAmount] = useState('');
   const [expMethod, setExpMethod] = useState<PaymentMethod>('cash');
   const [expNotes, setExpNotes] = useState('');
-  const [confirmDeleteExpId, setConfirmDeleteExpId] = useState<string | null>(null);
-
-  // Clean fresh start state (clear sample/all records)
-  const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const currentMonth = currentYearMonthDhaka();
   const totals = useMemo(() => computeHomeTotals(db), [db]);
@@ -228,66 +222,22 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
 
   return (
     <div className="space-y-7" data-testid="home-desk">
-      {/* Start Clean Strip (Reset demo / clear all data) */}
-      {hasAnyRecords && (
-        <div className="glass-plaque-ios px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm font-medium text-[#1E2522]">
-            {lang === 'bn'
-              ? 'নিজের আসল হিসাব দিয়ে শুরু করতে চাইলে সব নমুনা বা পুরনো তথ্য এক ক্লিকে মুছে খালি খাতা করতে পারবেন।'
-              : 'Want a blank ledger? Clear existing records anytime.'}
-          </p>
-          {!confirmClearAll ? (
-            <button
-              type="button"
-              data-testid="home-clear-all-btn"
-              onClick={() => setConfirmClearAll(true)}
-              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#6A2617]/30 text-sm font-semibold text-[#6A2617] hover:bg-[#FCE3DB] cursor-pointer"
-            >
-              <Eraser className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'সব তথ্য মুছে খালি করুন' : 'Start Empty Ledger'}</span>
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-[#6A2617]">
-                {lang === 'bn' ? 'সব বাড়ি, মানুষ, ভাড়া ও লোন মুছবেন?' : 'Clear everything?'}
-              </span>
-              <button
-                type="button"
-                data-testid="home-confirm-clear-all-btn"
-                onClick={async () => {
-                  await onUpdateDb(clearAllLedgerData(db));
-                  setConfirmClearAll(false);
-                }}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#6A2617] text-white text-xs font-bold cursor-pointer"
-              >
-                {lang === 'bn' ? 'হ্যাঁ, সব মুছুন' : 'Yes, Clear All'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmClearAll(false)}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-xs font-semibold text-[#252A28] cursor-pointer"
-              >
-                {t.actions.cancel}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 1. টোটাল সামারি — iPhone Frosted Glass Plate */}
+      {/* 1. টোটাল সামারি — Transparent Clear Glass Plate */}
       <section
         className="glass-plate-ios p-4 sm:p-5 space-y-4"
         data-testid="home-total-summary-glass"
       >
-        <div className="text-center">
-          <h2 className="text-lg sm:text-xl font-bold text-[#1A2220] tracking-tight">
-            {lang === 'bn' ? 'টোটাল সামারি' : 'Total Summary'}
-          </h2>
-          <p className="text-xs font-medium text-[#2E3835]">
-            {lang === 'bn'
-              ? 'সব মাস ও বাড়ি মিলিয়ে সম্পূর্ণ হিসাব'
-              : 'All-time ledger across all buildings'}
-          </p>
+        <div className="flex justify-center">
+          <div className="title-plaque-25d px-5 py-2 text-center">
+            <h2 className="text-lg sm:text-xl font-bold text-[#1A2220] tracking-tight">
+              {lang === 'bn' ? 'টোটাল সামারি' : 'Total Summary'}
+            </h2>
+            <p className="text-xs font-medium text-[#3B4643]">
+              {lang === 'bn'
+                ? 'সব মাস ও বাড়ি মিলিয়ে সম্পূর্ণ হিসাব'
+                : 'All-time ledger across all buildings'}
+            </p>
+          </div>
         </div>
 
         <CardDeskSurface
@@ -305,22 +255,24 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
         />
       </section>
 
-      {/* 2. এই মাসের সামারি — iPhone Frosted Glass Plate */}
+      {/* 2. এই মাসের সামারি — Transparent Clear Glass Plate */}
       <section
         className="glass-plate-ios p-4 sm:p-5 space-y-4"
         data-testid="home-monthly-summary-glass"
       >
-        <div className="text-center">
-          <h2 className="text-lg sm:text-xl font-bold text-[#1A2220] tracking-tight">
-            {lang === 'bn'
-              ? `এই মাসের সামারি · ${formatMonthPeriod(currentMonth, lang)}`
-              : `This Month Summary · ${formatMonthPeriod(currentMonth, lang)}`}
-          </h2>
-          <p className="text-xs font-medium text-[#2E3835]">
-            {lang === 'bn'
-              ? 'চলতি মাসের ভাড়া, আদায়, বাকি এবং খরচের সংক্ষিপ্ত চিত্র'
-              : 'Current month charges, collections, due and expenses'}
-          </p>
+        <div className="flex justify-center">
+          <div className="title-plaque-25d px-5 py-2 text-center">
+            <h2 className="text-lg sm:text-xl font-bold text-[#1A2220] tracking-tight">
+              {lang === 'bn'
+                ? `এই মাসের সামারি · ${formatMonthPeriod(currentMonth, lang)}`
+                : `This Month Summary · ${formatMonthPeriod(currentMonth, lang)}`}
+            </h2>
+            <p className="text-xs font-medium text-[#3B4643]">
+              {lang === 'bn'
+                ? 'চলতি মাসের ভাড়া, আদায়, বাকি এবং খরচের সংক্ষিপ্ত চিত্র'
+                : 'Current month charges, collections, due and expenses'}
+            </p>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5">
@@ -343,21 +295,23 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
         </div>
       </section>
 
-      {/* 3. যাঁদের ভাড়া বাকি রয়েছে — iPhone Frosted Glass Plate */}
+      {/* 3. যাঁদের ভাড়া বাকি রয়েছে — Transparent Clear Glass Plate */}
       {focus === 'baki' && (
         <section
           className="glass-plate-ios p-4 sm:p-6 space-y-4"
           data-testid="home-baki-glass-box"
         >
-          <div className="text-center">
-            <h2 className="text-lg sm:text-xl font-bold text-[#1A2220]">
-              {lang === 'bn' ? 'যাঁদের ভাড়া বাকি রয়েছে' : 'Tenants with Unpaid Rent'}
-            </h2>
-            <p className="text-sm font-medium text-[#2E3835] mt-0.5">
-              {lang === 'bn'
-                ? 'কার্ডটি নাড়িয়ে বা চাপ দিয়ে সরাসরি জমা নিন'
-                : 'Push or tap a person card to record payment'}
-            </p>
+          <div className="flex justify-center">
+            <div className="title-plaque-25d px-5 py-2 text-center">
+              <h2 className="text-lg sm:text-xl font-bold text-[#1A2220]">
+                {lang === 'bn' ? 'যাঁদের ভাড়া বাকি রয়েছে' : 'Tenants with Unpaid Rent'}
+              </h2>
+              <p className="text-xs sm:text-sm font-medium text-[#3B4643] mt-0.5">
+                {lang === 'bn'
+                  ? 'কার্ডটি নাড়িয়ে বা চাপ দিয়ে সরাসরি জমা নিন'
+                  : 'Push or tap a person card to record payment'}
+              </p>
+            </div>
           </div>
 
           {tenantsWithBaki.length === 0 ? (
@@ -387,11 +341,11 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
 
       {focus === 'pawna' && (
         <section className="glass-plate-ios p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
+          <div className="title-plaque-25d px-4 py-3">
             <h2 className="text-lg font-bold text-[#1A2220]">
               {formatMonthPeriod(currentMonth, lang)} · {t.actions.generateRent}
             </h2>
-            <p className="text-sm text-[#2E3835] mt-1">
+            <p className="text-sm text-[#3B4643] mt-1">
               {lang === 'bn'
                 ? 'প্রিপেইড নিয়মে এই মাসের ভাড়া তৈরি হবে ও থাকলে অগ্রিম থেকে স্বয়ংক্রিয়ভাবে সমন্বয় হবে।'
                 : 'Prepaid monthly charges are created safely and auto-apply available advance.'}
@@ -425,8 +379,8 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
 
       {focus === 'joma' && (
         <section className="glass-plate-ios p-4 sm:p-6 space-y-4">
-          <div className="text-center">
-            <h2 className="text-xl font-bold text-[#1A2220]">
+          <div className="flex justify-center">
+            <h2 className="title-plaque-25d px-5 py-2 text-xl font-bold text-[#1A2220]">
               {lang === 'bn' ? 'সাম্প্রতিক জমা কার্ড' : 'Recent Payments'}
             </h2>
           </div>
@@ -473,7 +427,7 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
       {focus === 'khoroch' && (
         <section className="glass-plate-ios p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xl font-bold text-[#1A2220]">
+            <h2 className="title-plaque-25d px-4 py-2 text-xl font-bold text-[#1A2220]">
               {lang === 'bn' ? 'বাড়ির খরচ কার্ড' : 'Property Expenses'}
             </h2>
             <button
@@ -590,7 +544,6 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
                     ? 'sm:-translate-x-1 sm:-rotate-1'
                     : 'sm:translate-x-1 sm:rotate-1'
                   : '';
-                const isConfirming = confirmDeleteExpId === exp.id;
 
                 return (
                   <div
@@ -610,38 +563,6 @@ export const HomeDesk: React.FC<HomeDeskProps> = ({
                       {exp.category} · {METHOD_LABELS[lang][exp.method]}
                       {exp.notes ? ` · ${exp.notes}` : ''}
                     </p>
-                    <div className="pt-2">
-                      {!isConfirming ? (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteExpId(exp.id)}
-                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FAF4E6]/85 border border-[#6A2617]/25 text-xs font-semibold text-[#6A2617] hover:bg-[#FCE3DB] cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
-                        </button>
-                      ) : (
-                        <div className="flex items-center justify-center gap-2">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await onUpdateDb(deleteExpense(db, exp.id));
-                              setConfirmDeleteExpId(null);
-                            }}
-                            className="min-h-[36px] px-3 py-1 rounded-xl bg-[#6A2617] text-white text-xs font-bold cursor-pointer"
-                          >
-                            {lang === 'bn' ? 'নিশ্চিত মুছুন' : 'Confirm'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteExpId(null)}
-                            className="min-h-[36px] px-2.5 py-1 rounded-xl bg-[#FAF4E6] text-xs font-medium cursor-pointer"
-                          >
-                            {t.actions.cancel}
-                          </button>
-                        </div>
-                      )}
-                    </div>
                   </div>
                 );
               })}

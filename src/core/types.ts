@@ -21,6 +21,7 @@ export interface OwnerProfile {
   reducedMotion: boolean;
   lastBackupAt?: string;
   logoDataUrl?: string;
+  showTestingReset?: boolean;
   createdAt: string;
 }
 

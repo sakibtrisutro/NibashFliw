@@ -4,14 +4,14 @@ import {
   encryptBytesWithKey,
   generateRandomKeyBase64,
 } from './crypto';
-import { createSeedDatabase } from './seed';
+import { createEmptyDatabase } from './seed';
 import type { NibashDatabase } from './types';
 
 const DEVICE_KEY_STORAGE = 'nibashflow_device_key_v1';
-const FALLBACK_VAULT_STORAGE = 'nibashflow_encrypted_vault_v1';
+const FALLBACK_VAULT_STORAGE = 'nibashflow_encrypted_vault_v2';
 const IDB_NAME = 'nibashflow_encrypted_store';
 const IDB_STORE = 'vault';
-const IDB_RECORD_KEY = 'primary_ledger';
+const IDB_RECORD_KEY = 'primary_ledger_v2';
 
 interface EncryptedPayload {
   ivBase64: string;
@@ -97,9 +97,9 @@ export async function loadEncryptedDatabase(): Promise<{
   const key = getOrCreateDeviceKey();
   const payload = await readEncryptedFromIdb();
   if (!payload) {
-    const seed = createSeedDatabase();
-    await saveEncryptedDatabase(seed);
-    return { db: seed, isFirstRun: true };
+    const emptyDb = createEmptyDatabase();
+    await saveEncryptedDatabase(emptyDb);
+    return { db: emptyDb, isFirstRun: true };
   }
   try {
     const plainBytes = await decryptBytesWithKey(
@@ -110,8 +110,8 @@ export async function loadEncryptedDatabase(): Promise<{
     const parsed = JSON.parse(new TextDecoder().decode(plainBytes)) as NibashDatabase;
     return { db: parsed, isFirstRun: false };
   } catch {
-    const seed = createSeedDatabase();
-    return { db: seed, isFirstRun: true };
+    const emptyDb = createEmptyDatabase();
+    return { db: emptyDb, isFirstRun: true };
   }
 }
 

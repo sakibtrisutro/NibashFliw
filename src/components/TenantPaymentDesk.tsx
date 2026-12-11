@@ -1,8 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   applyAdvanceToCharge,
-  deleteChargeCascade,
-  deleteTenantCascade,
   getChargePaidPaisa,
   getChargeRemainingPaisa,
   getTenantAdvancePaisa,
@@ -31,7 +29,7 @@ import {
 import { getDeviceKeyBytes } from '../core/storage';
 import type { AppLanguage, Charge, NibashDatabase, PaymentMethod, Tenant } from '../core/types';
 import { DeliberateDropDeck } from './DeliberateDropDeck';
-import { ArrowLeft, Eye, EyeOff, FileDown, ImageDown, RotateCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, FileDown, ImageDown, RotateCw } from 'lucide-react';
 
 interface TenantPaymentDeskProps {
   db: NibashDatabase;
@@ -116,10 +114,8 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
   const [openingAmountStr, setOpeningAmountStr] = useState('');
   const [openingNote, setOpeningNote] = useState('খাতার পুরনো বকেয়া');
 
-  // Reversal & Delete state
+  // Reversal state
   const [reversingPaymentId, setReversingPaymentId] = useState<string | null>(null);
-  const [confirmDeleteTenant, setConfirmDeleteTenant] = useState(false);
-  const [confirmDeleteChargeId, setConfirmDeleteChargeId] = useState<string | null>(null);
 
   const totalBakiPaisa = getTenantBakiPaisa(db, tenant.id);
   const advancePaisa = getTenantAdvancePaisa(db, tenant.id);
@@ -270,69 +266,16 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
           <span>{t.desks.tenants}</span>
         </button>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setFlipped((f) => !f)}
-            data-testid="flip-statement-btn"
-            className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] transition-colors cursor-pointer"
-          >
-            <RotateCw className="w-4 h-4" />
-            <span>{flipped ? t.actions.flipToFront : t.actions.flipToStatement}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="delete-tenant-detail-btn"
-            onClick={() => setConfirmDeleteTenant((v) => !v)}
-            className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#6A2617]/35 text-sm font-semibold text-[#6A2617] hover:bg-[#F5E1D9] transition-colors cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>{lang === 'bn' ? 'মানুষ মুছুন' : 'Delete Person'}</span>
-          </button>
-        </div>
-      </div>
-
-      {confirmDeleteTenant && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="card-block-coral rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4"
+        <button
+          type="button"
+          onClick={() => setFlipped((f) => !f)}
+          data-testid="flip-statement-btn"
+          className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] transition-colors cursor-pointer"
         >
-          <div className="space-y-1">
-            <p className="text-base font-bold text-[#4C190E]">
-              {lang === 'bn'
-                ? `"${tenant.fullName}" ও তাঁর সব ভাড়া-পাওনা মুছে ফেলবেন?`
-                : `Delete "${tenant.fullName}" and all their ledger records?`}
-            </p>
-            <p className="text-xs text-[#6A2617]">
-              {lang === 'bn'
-                ? 'কোনো ইউনিট থাকলে তা আবার খালি হিসেবে দেখাবে।'
-                : 'Any occupied unit will be marked vacant again.'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              data-testid="confirm-delete-tenant-detail-yes"
-              onClick={async () => {
-                await onUpdateDb(deleteTenantCascade(db, tenant.id));
-                onBack();
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6A2617] text-white text-sm font-semibold cursor-pointer"
-            >
-              {lang === 'bn' ? 'হ্যাঁ, মুছে ফেলুন' : 'Yes, Delete'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteTenant(false)}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-sm font-medium text-[#252A28] cursor-pointer"
-            >
-              {t.actions.cancel}
-            </button>
-          </div>
-        </div>
-      )}
+          <RotateCw className="w-4 h-4" />
+          <span>{flipped ? t.actions.flipToFront : t.actions.flipToStatement}</span>
+        </button>
+      </div>
 
       {/* Flippable Tenant Card (Front = Profile & Summary; Back = Shareable Statement) */}
       <div className="perspective-1200">
@@ -506,8 +449,8 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
 
       {/* Felt Desk: Charge Cards + Deliberate জমা Drop */}
       <section className="space-y-4">
-        <div className="desk-header-plaque rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-xl font-bold text-[#252A28]">
+        <div className="desk-header-plaque rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="title-plaque-25d px-4 py-1.5 text-lg sm:text-xl font-bold text-[#1A2220]">
             {lang === 'bn' ? 'পাওনা ও জমা কার্ডের ডেস্ক' : 'Charges & Payment Desk'}
           </h3>
 
@@ -663,59 +606,6 @@ export const TenantPaymentDesk: React.FC<TenantPaymentDeskProps> = ({
         {/* Payment Inputs + Deliberate জমা Drop Zone */}
         {activeCharge && (
           <div className="space-y-4">
-            <div className="glass-plaque-ios rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-bold text-[#153833]">
-                {lang === 'bn'
-                  ? `নির্বাচিত পাওনা: ${chargePeriodLabel} (${formatTaka(activeCharge.amountPaisa)})`
-                  : `Selected Charge: ${chargePeriodLabel} (${formatTaka(activeCharge.amountPaisa)})`}
-              </p>
-              <button
-                type="button"
-                data-testid="delete-active-charge-btn"
-                onClick={() =>
-                  setConfirmDeleteChargeId(
-                    confirmDeleteChargeId === activeCharge.id ? null : activeCharge.id,
-                  )
-                }
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#6A2617]/35 text-xs font-semibold text-[#6A2617] hover:bg-[#F5E1D9] cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'এই পাওনা মুছুন' : 'Delete Charge'}</span>
-              </button>
-            </div>
-
-            {confirmDeleteChargeId === activeCharge.id && (
-              <div className="card-block-coral rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm font-bold text-[#4C190E]">
-                  {lang === 'bn'
-                    ? `${chargePeriodLabel}-এর পাওনা কার্ডটি কি মুছে ফেলবেন?`
-                    : `Delete charge "${chargePeriodLabel}"?`}
-                </p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="confirm-delete-charge-yes"
-                    onClick={async () => {
-                      const next = deleteChargeCascade(db, activeCharge.id);
-                      setConfirmDeleteChargeId(null);
-                      setSelectedChargeId('');
-                      await onUpdateDb(next);
-                    }}
-                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#6A2617] text-white text-xs font-semibold cursor-pointer"
-                  >
-                    {lang === 'bn' ? 'হ্যাঁ, মুছুন' : 'Confirm Delete'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteChargeId(null)}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF4E6] border border-[#234C46]/25 text-xs font-medium text-[#252A28] cursor-pointer"
-                  >
-                    {t.actions.cancel}
-                  </button>
-                </div>
-              </div>
-            )}
-
             <div className="card-block-plum rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label htmlFor="joma-amount-input" className="block text-sm font-medium text-[#252A28] mb-1">

@@ -1,5 +1,40 @@
 import type { NibashDatabase } from './types';
 
+export function createEmptyDatabase(ownerId = 'owner_local_1'): NibashDatabase {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: 1,
+    owner: {
+      id: ownerId,
+      displayName: 'বাড়িওয়ালা',
+      phone: '',
+      preferredLanguage: 'bn',
+      currencyCode: 'BDT',
+      timezone: 'Asia/Dhaka',
+      defaultDueDay: 5,
+      reducedMotion: false,
+      showTestingReset: true,
+      createdAt: now,
+    },
+    properties: [],
+    units: [],
+    tenants: [],
+    leases: [],
+    rentRevisions: [],
+    charges: [],
+    payments: [],
+    paymentAllocations: [],
+    advanceEntries: [],
+    depositEntries: [],
+    adjustments: [],
+    expenses: [],
+    loans: [],
+    loanRepayments: [],
+    documents: [],
+    auditLog: [],
+  };
+}
+
 export function createSeedDatabase(ownerId = 'owner_local_1'): NibashDatabase {
   const now = '2026-12-01T08:00:00.000Z';
 
@@ -14,6 +49,7 @@ export function createSeedDatabase(ownerId = 'owner_local_1'): NibashDatabase {
       timezone: 'Asia/Dhaka',
       defaultDueDay: 5,
       reducedMotion: false,
+      showTestingReset: true,
       createdAt: now,
     },
     properties: [

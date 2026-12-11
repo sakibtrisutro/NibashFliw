@@ -1,15 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import {
-  deletePropertyCascade,
-  deleteUnitCascade,
-  getTenantBakiPaisa,
-} from '../core/accounting';
+import { getTenantBakiPaisa } from '../core/accounting';
 import { formatTaka } from '../core/format';
 import { COPY } from '../core/i18n';
 import type { AppLanguage, NibashDatabase, Property, Unit } from '../core/types';
 import { DeliberateDropDeck } from './DeliberateDropDeck';
 import { CardDeskSurface, type DeskCardDescriptor } from './PhysicalCard';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 interface BuildingsDeskProps {
   db: NibashDatabase;
@@ -44,8 +40,6 @@ export const BuildingsDesk: React.FC<BuildingsDeskProps> = ({
   const [uType, setUType] = useState<Unit['unitType']>('flat');
 
   const [archiveTargetId, setArchiveTargetId] = useState<string | null>(null);
-  const [confirmDeleteBuildingId, setConfirmDeleteBuildingId] = useState<string | null>(null);
-  const [confirmDeleteUnitId, setConfirmDeleteUnitId] = useState<string | null>(null);
 
   const selectedProperty = activeBuildings.find((p) => p.id === selectedPropId) ?? activeBuildings[0] ?? null;
 
@@ -103,23 +97,10 @@ export const BuildingsDesk: React.FC<BuildingsDeskProps> = ({
       ariaLabel: `${unit.unitCode} ${tenant ? firstName : t.hints.vacant}`,
       render: ({ isDragging }) => (
         <div
-          className={`relative w-full h-full flex flex-col items-center justify-center text-center rounded-2xl p-4 transition-all ${unitPalette} ${
+          className={`w-full h-full flex flex-col items-center justify-center text-center rounded-2xl p-4 transition-all ${unitPalette} ${
             isDragging ? 'ring-2 ring-[#234C46] shadow-2xl' : ''
           }`}
         >
-          <button
-            type="button"
-            data-nested-action="true"
-            data-testid={`delete-unit-btn-${unit.id}`}
-            aria-label={lang === 'bn' ? `${unit.unitCode} ইউনিট মুছুন` : `Delete ${unit.unitCode}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirmDeleteUnitId(unit.id);
-            }}
-            className="absolute top-2.5 right-2.5 w-7 h-7 rounded-lg bg-[#FAF4E6]/85 border border-[#6A2617]/25 text-[#6A2617] hover:bg-[#FCE3DB] flex items-center justify-center cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
           <div className="flex items-center justify-center gap-2">
             <span className="text-lg font-bold text-[#234C46]">{unit.unitCode}</span>
             <span aria-hidden="true" className="text-[#525B57]">·</span>
@@ -144,14 +125,14 @@ export const BuildingsDesk: React.FC<BuildingsDeskProps> = ({
 
   return (
     <div className="space-y-8" data-testid="buildings-desk">
-      <div className="desk-header-plaque rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-xl font-bold text-[#252A28]">
+      <div className="desk-header-plaque rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <h2 className="title-plaque-25d px-4 py-1.5 text-xl font-bold text-[#1A2220]">
           {lang === 'bn' ? 'বাড়ি সমূহ' : 'Buildings'}
         </h2>
         <button
           type="button"
           onClick={() => setShowAddBuilding((v) => !v)}
-          className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] cursor-pointer"
+          className="min-h-[46px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#234C46] text-white font-semibold hover:bg-[#1B3C37] cursor-pointer shadow-md"
         >
           <Plus className="w-4 h-4" />
           <span>{t.actions.addBuilding}</span>
@@ -223,8 +204,10 @@ export const BuildingsDesk: React.FC<BuildingsDeskProps> = ({
       )}
 
       {activeBuildings.length === 0 ? (
-        <div className="card-physical rounded-2xl p-8 text-center space-y-4">
-          <p className="text-lg text-[#525B57]">{t.empty.buildings}</p>
+        <div className="glass-plate-ios p-8 text-center space-y-4">
+          <div className="card-block-amber rounded-2xl p-6 max-w-md mx-auto">
+            <p className="text-base font-medium text-[#5C410C]">{t.empty.buildings}</p>
+          </div>
         </div>
       ) : (
         <div className="desk-mat-25d rounded-3xl p-4">
@@ -244,18 +227,18 @@ export const BuildingsDesk: React.FC<BuildingsDeskProps> = ({
       {/* Dealt Unit Deck from Selected Building */}
       {selectedProperty && (
         <section className="space-y-4 pt-2">
-          <div className="desk-header-plaque rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-xl font-bold text-[#252A28]">
+          <div className="desk-header-plaque rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="title-plaque-25d px-4 py-2">
+              <h3 className="text-lg sm:text-xl font-bold text-[#1A2220]">
                 {selectedProperty.name} — {lang === 'bn' ? 'ইউনিট সমূহ' : 'Units'}
               </h3>
-              <p className="text-sm text-[#464E4B]">{selectedProperty.area}</p>
+              <p className="text-xs text-[#464E4B]">{selectedProperty.area}</p>
             </div>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={() => setShowAddUnit((v) => !v)}
-                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#234C46] text-[#234C46] text-sm font-semibold bg-[#FAF4E6] hover:bg-[#EFE6D2] cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#234C46] text-[#234C46] text-sm font-semibold bg-[#FAF4E6] hover:bg-[#EFE6D2] cursor-pointer shadow-sm"
               >
                 <Plus className="w-4 h-4" />
                 <span>{t.actions.addUnit}</span>
@@ -263,72 +246,16 @@ export const BuildingsDesk: React.FC<BuildingsDeskProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setConfirmDeleteBuildingId(null);
                   setArchiveTargetId(
                     archiveTargetId === selectedProperty.id ? null : selectedProperty.id,
                   );
                 }}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6]/80 border border-[#252A28]/25 text-sm font-medium text-[#252A28] hover:bg-[#FAF4E6] cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#252A28]/25 text-sm font-medium text-[#252A28] hover:bg-[#EFE6D2] cursor-pointer shadow-sm"
               >
                 {t.actions.archiveDropZone}
               </button>
-              <button
-                type="button"
-                data-testid="delete-building-btn"
-                onClick={() => {
-                  setArchiveTargetId(null);
-                  setConfirmDeleteBuildingId(
-                    confirmDeleteBuildingId === selectedProperty.id ? null : selectedProperty.id,
-                  );
-                }}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FCE3DB] border border-[#6A2617]/30 text-sm font-semibold text-[#6A2617] hover:bg-[#F5C5B6] cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>{lang === 'bn' ? 'বাড়ি মুছুন' : 'Delete Building'}</span>
-              </button>
             </div>
           </div>
-
-          {confirmDeleteBuildingId === selectedProperty.id && (
-            <div
-              data-testid="confirm-delete-building-box"
-              className="card-block-coral rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4"
-            >
-              <div>
-                <p className="text-base font-bold text-[#4C190E]">
-                  {lang === 'bn'
-                    ? `আপনি কি নিশ্চিতভাবে "${selectedProperty.name}" বাড়ি ও এর সব ইউনিট/বাকি হিসাব মুছে ফেলবেন?`
-                    : `Permanently delete "${selectedProperty.name}" and its units/charges?`}
-                </p>
-                <p className="text-xs text-[#6A2617] mt-0.5">
-                  {lang === 'bn'
-                    ? 'বাড়ি বিক্রি বা বাদ দিয়ে দিলে এটি স্থায়ীভাবে তালিকা ও সামারি থেকে মুছে যাবে।'
-                    : 'This removes the building and its unit charges from summary totals.'}
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  data-testid="confirm-delete-building-yes"
-                  onClick={async () => {
-                    await onUpdateDb(deletePropertyCascade(db, selectedProperty.id));
-                    setConfirmDeleteBuildingId(null);
-                    setSelectedPropId(null);
-                  }}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6A2617] text-white text-sm font-bold cursor-pointer"
-                >
-                  {lang === 'bn' ? 'হ্যাঁ, বাড়ি মুছুন' : 'Confirm Delete'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteBuildingId(null)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FAF4E6] border border-[#252A28]/20 text-sm font-semibold cursor-pointer"
-                >
-                  {t.actions.cancel}
-                </button>
-              </div>
-            </div>
-          )}
 
           {showAddUnit && (
             <form
@@ -436,37 +363,12 @@ export const BuildingsDesk: React.FC<BuildingsDeskProps> = ({
             />
           )}
 
-          {confirmDeleteUnitId && (
-            <div className="card-block-coral rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-bold text-[#4C190E]">
-                {lang === 'bn'
-                  ? `ইউনিট "${db.units.find((u) => u.id === confirmDeleteUnitId)?.unitCode ?? ''}" এবং এর ভাড়া/বাকি মুছে ফেলবেন?`
-                  : 'Delete this unit and its leases/charges?'}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await onUpdateDb(deleteUnitCascade(db, confirmDeleteUnitId));
-                    setConfirmDeleteUnitId(null);
-                  }}
-                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#6A2617] text-white text-xs font-bold cursor-pointer"
-                >
-                  {lang === 'bn' ? 'হ্যাঁ, ইউনিট মুছুন' : 'Delete Unit'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteUnitId(null)}
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF4E6] text-xs font-semibold cursor-pointer"
-                >
-                  {t.actions.cancel}
-                </button>
+          {dealtUnits.length === 0 ? (
+            <div className="glass-plate-ios p-6 text-center">
+              <div className="card-block-amber rounded-2xl p-5 max-w-md mx-auto font-medium text-[#5C410C]">
+                {t.empty.units}
               </div>
             </div>
-          )}
-
-          {dealtUnits.length === 0 ? (
-            <div className="card-physical rounded-2xl p-6 text-[#525B57]">{t.empty.units}</div>
           ) : (
             <div className="desk-mat-25d rounded-3xl p-4">
               <CardDeskSurface

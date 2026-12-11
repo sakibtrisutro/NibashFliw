@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   computeDeskAnchors,
+  computeResponsiveDeskMetrics,
   stepDeskPhysics,
   type CardBody,
   type DeskLayoutKind,
@@ -32,22 +33,11 @@ interface CardDeskSurfaceProps {
   testId?: string;
 }
 
-function computeColsForWidth(kind: DeskLayoutKind, width: number, cardWidth: number): number {
-  const safeWidth = Math.max(260, width);
-  if (kind === 'home') {
-    return safeWidth >= 1060 ? 4 : safeWidth >= 560 ? 2 : 1;
-  }
-  if (kind === 'backup') {
-    return safeWidth >= 820 ? 2 : 1;
-  }
-  return Math.max(1, Math.min(4, Math.floor((safeWidth - 32) / (cardWidth + 28))));
-}
-
 export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
   kind,
   cards,
-  cardWidth = 264,
-  cardHeight = 164,
+  cardWidth = 260,
+  cardHeight = 148,
   selectedId = null,
   reducedMotion,
   spreadSeed = 0,
@@ -57,16 +47,20 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
   testId,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [deskSize, setDeskSize] = useState({ width: 0, height: 220 });
+  const [deskSize, setDeskSize] = useState({ width: 0, height: 180 });
   const bodiesRef = useRef<CardBody[]>([]);
   const prevColsRef = useRef<number | null>(null);
   const [, setTick] = useState(0);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [pressedId, setPressedId] = useState<string | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
 
+  // Supports both immediate mouse drag and scroll-safe touch hold/horizontal drag
   const dragStateRef = useRef<{
     id: string;
+    pointerId: number;
+    pointerType: string;
     startX: number;
     startY: number;
     origX: number;
@@ -74,23 +68,31 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     lastX: number;
     lastY: number;
     lastTs: number;
+    downTs: number;
+    engaged: boolean;
     moved: boolean;
+    cancelledForScroll: boolean;
     vx: number;
     vy: number;
   } | null>(null);
 
-  // Measure desk container synchronously before paint so cards spawn at exact anchors
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0) {
-        const ids = cards.map((c) => c.id);
-        const cols = computeColsForWidth(kind, rect.width, cardWidth);
-        const rows = Math.max(1, Math.ceil(ids.length / cols));
-        const rowGap = cols === 1 ? 18 : 28;
-        const neededH = Math.max(200, rows * (cardHeight + rowGap) + 28);
+        const metrics = computeResponsiveDeskMetrics(
+          kind,
+          rect.width,
+          cardWidth,
+          cardHeight,
+        );
+        const rows = Math.max(1, Math.ceil(cards.length / metrics.cols));
+        const neededH = Math.max(
+          150,
+          rows * (metrics.cardHeight + metrics.rowGap) + 16,
+        );
         setDeskSize((prev) =>
           Math.abs(prev.width - rect.width) < 1 && prev.height === neededH
             ? prev
@@ -108,6 +110,10 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     if (reducedMotion || rafRef.current !== null || deskSize.width <= 0) return;
     lastTimeRef.current = performance.now();
     const step = (now: number) => {
+      if (document.hidden) {
+        rafRef.current = null;
+        return;
+      }
       const dt = (now - lastTimeRef.current) / 1000;
       lastTimeRef.current = now;
       const res = stepDeskPhysics(
@@ -128,15 +134,39 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     rafRef.current = requestAnimationFrame(step);
   };
 
-  // Recompute rest anchors when cards, size, or spreadSeed changes
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (!document.hidden && !reducedMotion) {
+        const needsSettle = bodiesRef.current.some(
+          (b) => Math.hypot(b.anchorX - b.x, b.anchorY - b.y) > 1,
+        );
+        if (needsSettle) startLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reducedMotion, deskSize.width]);
+
   useLayoutEffect(() => {
     if (deskSize.width <= 0) return;
     const ids = cards.map((c) => c.id);
-    const cols = computeColsForWidth(kind, deskSize.width, cardWidth);
+    const { cols } = computeResponsiveDeskMetrics(
+      kind,
+      deskSize.width,
+      cardWidth,
+      cardHeight,
+    );
     const colsChanged = prevColsRef.current === null || prevColsRef.current !== cols;
     prevColsRef.current = cols;
 
-    const nextAnchors = computeDeskAnchors(ids, kind, deskSize.width, cardWidth, cardHeight);
+    const nextAnchors = computeDeskAnchors(
+      ids,
+      kind,
+      deskSize.width,
+      cardWidth,
+      cardHeight,
+    );
     const prevMap = new Map(bodiesRef.current.map((b) => [b.id, b]));
     const countChanged = prevMap.size > 0 && prevMap.size !== nextAnchors.length;
 
@@ -145,12 +175,12 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
       if (countChanged && !reducedMotion) {
         return {
           ...anc,
-          vy: prev ? -26 : -42,
+          vy: prev ? -22 : -36,
         };
       }
       if (prev && !reducedMotion && !colsChanged) {
-        const spreadKickX = spreadSeed > 0 ? (Math.random() - 0.5) * 140 : 0;
-        const spreadKickY = spreadSeed > 0 ? (Math.random() - 0.5) * 90 : 0;
+        const spreadKickX = spreadSeed > 0 ? (Math.random() - 0.5) * 120 : 0;
+        const spreadKickY = spreadSeed > 0 ? (Math.random() - 0.5) * 80 : 0;
         return {
           ...anc,
           x: prev.x,
@@ -164,7 +194,9 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
 
     if (!reducedMotion) {
       const needsSettle = bodiesRef.current.some(
-        (b) => Math.hypot(b.anchorX - b.x, b.anchorY - b.y) > 1 || Math.hypot(b.vx, b.vy) > 1,
+        (b) =>
+          Math.hypot(b.anchorX - b.x, b.anchorY - b.y) > 1 ||
+          Math.hypot(b.vx, b.vy) > 1,
       );
       if (spreadSeed > 0 || needsSettle) {
         startLoop();
@@ -181,7 +213,14 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards.map((c) => c.id).join('|'), deskSize.width, deskSize.height, kind, reducedMotion, spreadSeed]);
+  }, [
+    cards.map((c) => c.id).join('|'),
+    deskSize.width,
+    deskSize.height,
+    kind,
+    reducedMotion,
+    spreadSeed,
+  ]);
 
   const nudgeCard = (id: string, vx: number, vy: number) => {
     if (reducedMotion) return;
@@ -191,7 +230,7 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     startLoop();
   };
 
-  const nudgeNeighborsAway = (sourceId: string, impulse = 45) => {
+  const nudgeNeighborsAway = (sourceId: string, impulse = 42) => {
     if (reducedMotion) return;
     const src = bodiesRef.current.find((b) => b.id === sourceId);
     if (!src) return;
@@ -205,7 +244,7 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
       const dy = by - cy;
       const dist = Math.max(40, Math.hypot(dx, dy));
       if (dist > 380) return b;
-      const strength = (impulse * 180) / (dist * b.mass);
+      const strength = (impulse * 170) / (dist * b.mass);
       return {
         ...b,
         vx: b.vx + (dx / dist) * strength,
@@ -217,7 +256,6 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
 
   const handlePointerDown = (id: string, e: React.PointerEvent<HTMLDivElement>) => {
     if (reducedMotion) return;
-    // Only skip interactive inputs/nested explicit sub-buttons
     const target = e.target as HTMLElement;
     if (target.closest('input, select, textarea, a, [data-nested-action="true"]')) {
       return;
@@ -226,9 +264,16 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     const body = bodiesRef.current.find((b) => b.id === id);
     if (!body) return;
 
-    e.currentTarget.setPointerCapture(e.pointerId);
+    setPressedId(id);
+    const isMouseLike = e.pointerType !== 'touch';
+    if (isMouseLike) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+
     dragStateRef.current = {
       id,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
       startX: e.clientX,
       startY: e.clientY,
       origX: body.x,
@@ -236,25 +281,56 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
       lastX: e.clientX,
       lastY: e.clientY,
       lastTs: performance.now(),
+      downTs: performance.now(),
+      engaged: isMouseLike,
       moved: false,
+      cancelledForScroll: false,
       vx: 0,
       vy: 0,
     };
 
-    bodiesRef.current = bodiesRef.current.map((b) =>
-      b.id === id ? { ...b, dragging: true, vx: 0, vy: 0 } : b,
-    );
-    // Slight push to neighbors when grabbing a card
-    nudgeNeighborsAway(id, 20);
-    startLoop();
+    if (isMouseLike) {
+      bodiesRef.current = bodiesRef.current.map((b) =>
+        b.id === id ? { ...b, dragging: true, vx: 0, vy: 0 } : b,
+      );
+      nudgeNeighborsAway(id, 18);
+      startLoop();
+    }
   };
 
   const handlePointerMove = (id: string, e: React.PointerEvent<HTMLDivElement>) => {
     const ds = dragStateRef.current;
-    if (!ds || ds.id !== id) return;
+    if (!ds || ds.id !== id || ds.cancelledForScroll) return;
     const dx = e.clientX - ds.startX;
     const dy = e.clientY - ds.startY;
-    if (Math.hypot(dx, dy) > 6) {
+    const dist = Math.hypot(dx, dy);
+
+    // On touch screens, vertical swipe scrolls page cleanly unless horizontal or held > 150ms
+    if (!ds.engaged) {
+      const heldMs = performance.now() - ds.downTs;
+      if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) * 1.1 && heldMs < 150) {
+        ds.cancelledForScroll = true;
+        setPressedId(null);
+        return;
+      }
+      if ((Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy)) || heldMs >= 150) {
+        ds.engaged = true;
+        try {
+          e.currentTarget.setPointerCapture(ds.pointerId);
+        } catch {
+          // ignore
+        }
+        bodiesRef.current = bodiesRef.current.map((b) =>
+          b.id === id ? { ...b, dragging: true, vx: 0, vy: 0 } : b,
+        );
+        nudgeNeighborsAway(id, 18);
+        startLoop();
+      } else {
+        return;
+      }
+    }
+
+    if (dist > 6) {
       ds.moved = true;
     }
 
@@ -267,21 +343,28 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     ds.lastTs = now;
 
     bodiesRef.current = bodiesRef.current.map((b) =>
-      b.id === id ? { ...b, x: ds.origX + dx, y: ds.origY + dy, vx: ds.vx, vy: ds.vy } : b,
+      b.id === id
+        ? { ...b, x: ds.origX + dx, y: ds.origY + dy, vx: ds.vx, vy: ds.vy }
+        : b,
     );
     onDragMove?.(id, e.clientX, e.clientY);
     setTick((t) => t + 1);
   };
 
   const handlePointerUp = (id: string, e: React.PointerEvent<HTMLDivElement>) => {
+    setPressedId((prev) => (prev === id ? null : prev));
     const ds = dragStateRef.current;
     if (!ds || ds.id !== id) return;
     dragStateRef.current = null;
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
     } catch {
       // Ignore
     }
+
+    if (ds.cancelledForScroll) return;
 
     const speed = Math.hypot(ds.vx, ds.vy);
     onDragMove?.(null, e.clientX, e.clientY);
@@ -291,8 +374,8 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
         ? {
             ...b,
             dragging: false,
-            vx: Math.max(-380, Math.min(380, ds.vx * 0.25)),
-            vy: Math.max(-380, Math.min(380, ds.vy * 0.25)),
+            vx: ds.engaged ? Math.max(-380, Math.min(380, ds.vx * 0.25)) : 0,
+            vy: ds.engaged ? Math.max(-380, Math.min(380, ds.vy * 0.25)) : 0,
           }
         : b,
     );
@@ -300,7 +383,6 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
     if (ds.moved) {
       onCardDrop?.(id, e.clientX, e.clientY, speed);
     } else {
-      // Small tactile tap push + open/select
       nudgeCard(id, 0, -22);
       nudgeNeighborsAway(id, 22);
       onCardSelect?.(id);
@@ -314,7 +396,11 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
         ref={containerRef}
         data-testid={testId}
         data-physics="off"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 py-3"
+        className={`grid ${
+          kind === 'home'
+            ? 'grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4'
+            : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+        } py-2`}
       >
         {cards.map((card) => {
           const isSelected = selectedId === card.id;
@@ -326,7 +412,13 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
               aria-label={card.ariaLabel}
               data-testid={card.testId}
               onClick={(e) => {
-                if ((e.target as HTMLElement).closest('input, select, textarea, a, [data-nested-action="true"]')) return;
+                if (
+                  (e.target as HTMLElement).closest(
+                    'input, select, textarea, a, [data-nested-action="true"]',
+                  )
+                ) {
+                  return;
+                }
                 onCardSelect?.(card.id);
               }}
               onKeyDown={(e) => {
@@ -360,25 +452,30 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
       className="relative w-full select-none"
       style={{ height: `${deskSize.height}px` }}
     >
-      {cards.map((card) => {
+      {cards.map((card, idx) => {
         const body = bodiesRef.current.find((b) => b.id === card.id);
-        const x = body?.x ?? 16;
-        const y = body?.y ?? 16;
+        const x = body?.x ?? 4;
+        const y = body?.y ?? 8;
+        const w = body?.width ?? cardWidth;
+        const h = body?.height ?? cardHeight;
         const tiltZ = body?.tiltZ ?? 0;
         const tiltY = body?.tiltY ?? 0;
-        const tiltX = body?.tiltX ?? 2.5;
+        const tiltX = body?.tiltX ?? 2.2;
         const isDragging = body?.dragging ?? false;
+        const isPressed = pressedId === card.id && !isDragging;
         const isHovered = hoveredId === card.id;
         const isSelected = selectedId === card.id;
         const isDimmed = Boolean(anyDragging && !isDragging);
         const scale = isDragging
-          ? 1.05
-          : isHovered
-            ? 1.025
-            : isSelected
-              ? 1.015
-              : 1 + ((body?.depth ?? 1) - 1) * 0.012;
-        const liftY = isHovered && !isDragging ? -4 : 0;
+          ? 1.045
+          : isPressed
+            ? 0.978
+            : isHovered
+              ? 1.022
+              : isSelected
+                ? 1.014
+                : 1 + ((body?.depth ?? 1) - 1) * 0.01;
+        const liftY = isPressed ? 2 : isHovered && !isDragging ? -4 : 0;
 
         return (
           <div
@@ -388,7 +485,10 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
             aria-label={card.ariaLabel}
             data-testid={card.testId}
             onPointerEnter={() => setHoveredId(card.id)}
-            onPointerLeave={() => setHoveredId((prev) => (prev === card.id ? null : prev))}
+            onPointerLeave={() => {
+              setHoveredId((prev) => (prev === card.id ? null : prev));
+              setPressedId((prev) => (prev === card.id ? null : prev));
+            }}
             onPointerDown={(e) => handlePointerDown(card.id, e)}
             onPointerMove={(e) => handlePointerMove(card.id, e)}
             onPointerUp={(e) => handlePointerUp(card.id, e)}
@@ -396,22 +496,24 @@ export const CardDeskSurface: React.FC<CardDeskSurfaceProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                nudgeCard(card.id, 0, -32);
+                nudgeCard(card.id, 0, -28);
                 onCardSelect?.(card.id);
               }
             }}
             style={{
-              width: `${cardWidth}px`,
-              minHeight: `${cardHeight}px`,
+              width: `${w}px`,
+              minHeight: `${h}px`,
               transform: `perspective(950px) translate3d(${x}px, ${y + liftY}px, 0) rotateX(${
                 isHovered && !isDragging ? 5 : tiltX
               }deg) rotateY(${tiltY}deg) rotateZ(${tiltZ}deg) scale(${scale})`,
               zIndex: isDragging ? 40 : isHovered ? 35 : isSelected ? 30 : 10,
-              touchAction: 'none',
+              // CRITICAL: allow vertical touch scrolling on mobile while keeping drag physics interactive
+              touchAction: 'pan-y',
             }}
             className={`absolute top-0 left-0 cursor-grab active:cursor-grabbing transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-[#234C46] rounded-2xl ${
-              isDimmed ? 'opacity-55' : 'opacity-100'
-            }`}
+              isDimmed ? 'opacity-60' : 'opacity-100'
+            } ${!isDragging && !isPressed ? 'card-idle-breath' : ''}`}
+            data-breath-delay={idx % 4}
           >
             {card.render({
               isSelected,
