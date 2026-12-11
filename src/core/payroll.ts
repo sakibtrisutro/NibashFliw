@@ -1,172 +1,272 @@
 import { recordPropertyExpense } from './accounting';
-import type { NibashDatabase } from './types';
+import type { NibashDatabase, PaymentMethod } from './types';
 
 type DB = NibashDatabase & Record<string, any>;
-type Target = { unitId: string; tenantId?: string; manualAmountPaisa?: number };
-export type UtilitySplitTargetInput = Target;
+type StaffInput = {
+  fullName: string;
+  phone?: string;
+  role: string;
+  salaryType?: 'monthly' | 'daily';
+  baseSalaryPaisa: number;
+  joiningDate?: string;
+  nidMasked?: string;
+  nidEncrypted?: unknown;
+  propertyId?: string;
+};
+type AssignmentInput = {
+  propertyId: string;
+  allocationType?: 'percentage' | 'fixed';
+  allocationValue?: number;
+  startDate: string;
+};
 
-const id = (prefix: string) =>
+const makeId = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
 
-function methodName(value: string): 'equal' | 'submeter' | 'occupants' | 'fixed' {
-  if (value === 'metered' || value === 'submeter') return 'submeter';
-  if (value === 'fixed_per_unit' || value === 'fixed') return 'fixed';
-  return 'equal';
+const arrays = (db: DB) => ({
+  staff: db.staff || [],
+  staffAssignments: db.staffAssignments || [],
+  staffAdvances: db.staffAdvances || [],
+  payrollRecords: db.payrollRecords || [],
+  payrollPayments: db.payrollPayments || [],
+});
+
+function validMoney(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${label} সঠিক নয়`);
 }
 
-export function getUtilityLabelBn(type: string, customLabel?: string): string {
-  const labels: Record<string, string> = {
-    electricity: 'বিদ্যুৎ', gas: 'গ্যাস', water: 'পানি',
-    internet: 'ইন্টারনেট', service: 'সার্ভিস চার্জ',
-    service_charge: 'সার্ভিস চার্জ', custom: customLabel || 'অন্যান্য',
-    other: customLabel || 'অন্যান্য',
-  };
-  return labels[type] || customLabel || 'অন্যান্য';
-}
-
-export function calculateUtilityAllocationsPreview(input: {
-  allocationMethod: string;
-  totalAmountPaisa: number;
-  fixedPerUnitPaisa?: number;
-  targets: Target[];
-}): Array<Target & { allocatedAmountPaisa: number }> {
-  const { totalAmountPaisa, targets } = input;
-  if (!Number.isSafeInteger(totalAmountPaisa) || totalAmountPaisa <= 0) {
-    throw new Error('মোট বিলের পরিমাণ সঠিক নয়');
-  }
-  if (!targets.length) throw new Error('অন্তত একটি ইউনিট নির্বাচন করুন');
-  const method = input.allocationMethod;
-  let weights = targets.map(() => 1);
-  if (method === 'manual') {
-    const sum = targets.reduce((n, t) => n + Math.max(0, Math.floor(t.manualAmountPaisa || 0)), 0);
-    if (sum !== totalAmountPaisa) throw new Error('ম্যানুয়াল ভাগের মোট টাকা বিলের সমান হতে হবে');
-    return targets.map(t => ({ ...t, allocatedAmountPaisa: Math.max(0, Math.floor(t.manualAmountPaisa || 0)) }));
-  }
-  if (method === 'fixed_per_unit') {
-    const each = Math.floor(input.fixedPerUnitPaisa || 0);
-    if (each <= 0) throw new Error('ইউনিট প্রতি নির্দিষ্ট টাকা লিখুন');
-    const amounts = targets.map(() => each);
-    amounts[amounts.length - 1] += totalAmountPaisa - amounts.reduce((a,b)=>a+b,0);
-    if (amounts.some(n => n < 0)) throw new Error('নির্দিষ্ট টাকা মোট বিলের চেয়ে বেশি');
-    return targets.map((t,i)=>({...t, allocatedAmountPaisa: amounts[i]}));
-  }
-  if (method === 'metered') {
-    // Meter readings/rates are used to calculate the bill total in the UI.
-    // Without per-target readings, split by equal shares rather than inventing readings.
-    weights = targets.map(() => 1);
-  }
-  const totalWeight = weights.reduce((a,b)=>a+b,0);
-  let assigned = 0;
-  return targets.map((t,i) => {
-    const amount = i === targets.length - 1
-      ? totalAmountPaisa - assigned
-      : Math.floor(totalAmountPaisa * weights[i] / totalWeight);
-    assigned += amount;
-    return { ...t, allocatedAmountPaisa: amount };
-  });
-}
-
-export function createUtilityMeter(dbInput: NibashDatabase, input: any): { db: NibashDatabase; meter: any } {
+export function addStaff(dbInput: NibashDatabase, input: StaffInput): { db: NibashDatabase; staff: any } {
   const db = dbInput as DB;
-  if (!db.properties.some(p => p.id === input.propertyId)) throw new Error('বাড়ি পাওয়া যায়নি');
-  if (input.unitId && !db.units.some(u => u.id === input.unitId)) throw new Error('ইউনিট পাওয়া যায়নি');
-  const meter = {
-    id: id('meter'), propertyId: input.propertyId, unitId: input.unitId,
-    utilityType: input.utilityType, meterIdentifier: String(input.meterIdentifier || '').trim(),
-    unitOfMeasure: input.unitOfMeasure || '', allocationMethod: input.allocationMethod || 'equal_split',
-    ratePaisaPerUnit: Math.max(0, Math.floor(input.ratePaisaPerUnit || 0)),
-    active: true, createdAt: new Date().toISOString(),
+  const name = input.fullName.trim();
+  if (!name) throw new Error('কর্মচারীর নাম লিখুন');
+  validMoney(input.baseSalaryPaisa, 'বেতন');
+  if (input.baseSalaryPaisa <= 0) throw new Error('বেতন শূন্যের বেশি হতে হবে');
+
+  const staff = {
+    id: makeId('staff'),
+    ownerId: db.owner.id,
+    fullName: name,
+    phone: (input.phone || '').trim(),
+    role: input.role,
+    salaryType: input.salaryType || 'monthly',
+    baseSalaryPaisa: input.baseSalaryPaisa,
+    monthlySalaryPaisa: input.baseSalaryPaisa,
+    joiningDate: input.joiningDate || new Date().toISOString().slice(0, 10),
+    nidMasked: input.nidMasked,
+    nidEncrypted: input.nidEncrypted,
+    status: 'active',
+    createdAt: new Date().toISOString(),
   };
-  return { db: { ...db, utilityMeters: [meter, ...(db.utilityMeters || [])] } as NibashDatabase, meter };
+
+  let next: DB = { ...db, staff: [staff, ...arrays(db).staff] };
+  if (input.propertyId) {
+    next = setStaffPropertyAssignments(next as NibashDatabase, staff.id, [{
+      propertyId: input.propertyId,
+      allocationType: 'percentage',
+      allocationValue: 100,
+      startDate: staff.joiningDate,
+    }]) as DB;
+  }
+  return { db: next as NibashDatabase, staff };
 }
 
-export function toggleUtilityMeter(dbInput: NibashDatabase, meterId: string): NibashDatabase {
+export function setStaffPropertyAssignments(
+  dbInput: NibashDatabase,
+  staffId: string,
+  assignments: AssignmentInput[],
+): NibashDatabase {
   const db = dbInput as DB;
-  return { ...db, utilityMeters: (db.utilityMeters || []).map((m:any) =>
-    m.id === meterId ? { ...m, active: m.active === false } : m) } as NibashDatabase;
-}
-
-export function createUtilityBillAndAllocations(dbInput: NibashDatabase, input: any): {
-  db: NibashDatabase; bill: any; createdChargesCount: number;
-} {
-  const db = dbInput as DB;
-  if (!Number.isSafeInteger(input.totalAmountPaisa) || input.totalAmountPaisa <= 0) throw new Error('বিলের টাকা সঠিক নয়');
-  const property = db.properties.find((p:any) => p.id === input.propertyId);
-  if (!property) throw new Error('বাড়ি পাওয়া যায়নি');
-  const allocations = calculateUtilityAllocationsPreview({
-    allocationMethod: input.allocationMethod,
-    totalAmountPaisa: input.totalAmountPaisa,
-    fixedPerUnitPaisa: input.fixedPerUnitPaisa,
-    targets: input.targets || [],
-  });
-  const billId = id('ubill');
-  const now = new Date().toISOString();
-  const bill = {
-    id: billId, ownerId: db.owner.id, propertyId: input.propertyId,
-    meterId: input.meterId, utilityType: input.utilityType,
-    customLabel: input.customLabel, periodStart: input.periodStart, periodEnd: input.periodEnd,
-    previousReading: input.previousReading, currentReading: input.currentReading,
-    totalAmountPaisa: input.totalAmountPaisa, dueDate: input.dueDate,
-    paidByOwner: !!input.paidByOwner, paymentMethod: input.paymentMethod,
-    allocationMethod: input.allocationMethod, status: 'allocated',
-    notes: input.notes || '', createdAt: now,
-  };
-  let next = { ...db, utilityBills: [bill, ...(db.utilityBills || [])],
-    utilityAllocations: [...(db.utilityAllocations || []), ...allocations.map(a => ({
-      id: id('ual'), billId, utilityBillId: billId, unitId: a.unitId,
-      tenantId: a.tenantId, allocatedAmountPaisa: a.allocatedAmountPaisa, createdAt: now,
-    }))] } as DB;
-
-  let createdChargesCount = 0;
-  if (!input.paidByOwner) {
-    for (const a of allocations) {
-      if (a.allocatedAmountPaisa <= 0 || !a.tenantId) continue;
-      const unit = next.units.find((u:any) => u.id === a.unitId);
-      const lease = next.leases.find((l:any) => l.unitId === a.unitId && l.tenantId === a.tenantId && l.status === 'active');
-      if (!unit || !lease) continue;
-      const charge = {
-        id: id('chg'), ownerId: next.owner.id, propertyId: input.propertyId,
-        unitId: a.unitId, tenantId: a.tenantId, leaseId: lease.id, sourceId: billId,
-        chargeType: 'utility', periodStart: input.periodStart, periodEnd: input.periodEnd,
-        issueDate: input.periodEnd, dueDate: input.dueDate || input.periodEnd,
-        amountPaisa: a.allocatedAmountPaisa, status: 'open',
-        label: getUtilityLabelBn(input.utilityType, input.customLabel), createdAt: now,
-      };
-      next.charges = [charge, ...next.charges];
-      const allocation = next.utilityAllocations.find((x:any)=>x.billId===billId && x.unitId===a.unitId);
-      if (allocation) allocation.chargeId = charge.id;
-      createdChargesCount++;
+  if (!arrays(db).staff.some((s: any) => s.id === staffId)) throw new Error('কর্মচারী পাওয়া যায়নি');
+  for (const a of assignments) {
+    if (!db.properties.some((p: any) => p.id === a.propertyId)) throw new Error('বাড়ি পাওয়া যায়নি');
+    if (a.allocationType === 'percentage' && (a.allocationValue ?? 100) > 100) {
+      throw new Error('দায়িত্বের হার ১০০% এর বেশি হতে পারে না');
     }
   }
-  if (input.paidByOwner) {
-    next = recordPropertyExpense(next as NibashDatabase, {
-      propertyId: input.propertyId, category: 'utility',
-      payee: getUtilityLabelBn(input.utilityType, input.customLabel),
-      expenseDate: input.periodEnd, amountPaisa: input.totalAmountPaisa,
-      method: input.paymentMethod || 'cash', notes: input.notes || 'Utility bill paid by owner',
-    }) as DB;
-  }
-  return { db: next as NibashDatabase, bill, createdChargesCount };
+  const keep = arrays(db).staffAssignments.filter((a: any) => a.staffId !== staffId);
+  const added = assignments.map(a => ({
+    id: makeId('staffas'),
+    staffId,
+    propertyId: a.propertyId,
+    allocationType: a.allocationType || 'percentage',
+    allocationValue: a.allocationValue ?? 100,
+    startDate: a.startDate,
+    createdAt: new Date().toISOString(),
+  }));
+  return { ...db, staffAssignments: [...keep, ...added] } as NibashDatabase;
 }
 
-export function voidUtilityBill(dbInput: NibashDatabase, billId: string): NibashDatabase {
+export function terminateStaff(dbInput: NibashDatabase, staffId: string, effectiveDate: string): NibashDatabase {
   const db = dbInput as DB;
-  const bill = (db.utilityBills || []).find((b:any) => b.id === billId);
-  if (!bill) throw new Error('বিল পাওয়া যায়নি');
-  const allocations = (db.utilityAllocations || []).filter((a:any) => a.billId === billId);
-  const chargeIds = new Set(allocations.map((a:any) => a.chargeId).filter(Boolean));
-  for (const chargeId of chargeIds) {
-    const charge = db.charges.find((c:any) => c.id === chargeId);
-    if (charge && charge.status !== 'void') {
-      const paid = db.paymentAllocations.some((a:any) => a.chargeId === chargeId &&
-        db.payments.some((p:any) => p.id === a.paymentId && p.status === 'posted'));
-      const advance = db.advanceEntries.some((a:any) => a.relatedChargeId === chargeId && a.entryType === 'advance_applied');
-      if (paid || advance) throw new Error('এই বিলের কোনো পাওনা পরিশোধ/সমন্বয় হয়েছে; আগে সংশ্লিষ্ট হিসাব ঠিক করুন');
-    }
-  }
+  if (!arrays(db).staff.some((s: any) => s.id === staffId)) throw new Error('কর্মচারী পাওয়া যায়নি');
   return {
     ...db,
-    utilityBills: (db.utilityBills || []).map((b:any) => b.id === billId ? { ...b, status: 'void' } : b),
-    charges: db.charges.map((c:any) => chargeIds.has(c.id) ? { ...c, status: 'void' } : c),
+    staff: arrays(db).staff.map((s: any) =>
+      s.id === staffId ? { ...s, status: 'former', terminationDate: effectiveDate } : s),
   } as NibashDatabase;
-    }
+}
+
+export function getStaffPendingAdvancePaisa(dbInput: NibashDatabase, staffId: string): number {
+  const db = dbInput as DB;
+  return arrays(db).staffAdvances
+    .filter((a: any) => a.staffId === staffId && a.status !== 'reversed')
+    .reduce((sum: number, a: any) => sum + Math.max(0, a.amountPaisa - (a.appliedPaisa || 0)), 0);
+}
+
+export function recordStaffAdvance(
+  dbInput: NibashDatabase,
+  input: { staffId: string; amountPaisa: number; effectiveDate: string; method: PaymentMethod },
+): NibashDatabase {
+  const db = dbInput as DB;
+  if (!arrays(db).staff.some((s: any) => s.id === input.staffId && s.status === 'active')) {
+    throw new Error('সক্রিয় কর্মচারী পাওয়া যায়নি');
+  }
+  if (!Number.isSafeInteger(input.amountPaisa) || input.amountPaisa <= 0) throw new Error('অগ্রিমের টাকা সঠিক নয়');
+
+  const advance = {
+    id: makeId('sadv'),
+    staffId: input.staffId,
+    amountPaisa: input.amountPaisa,
+    appliedPaisa: 0,
+    effectiveDate: input.effectiveDate,
+    method: input.method,
+    status: 'posted',
+    createdAt: new Date().toISOString(),
+  };
+  const staff = arrays(db).staff.find((s: any) => s.id === input.staffId);
+  const assignment = arrays(db).staffAssignments.find((a: any) => a.staffId === input.staffId);
+  const next = { ...db, staffAdvances: [advance, ...arrays(db).staffAdvances] } as NibashDatabase;
+  return recordPropertyExpense(next, {
+    propertyId: assignment?.propertyId,
+    category: 'staff_advance',
+    payee: `${staff.fullName} — বেতন অগ্রিম`,
+    expenseDate: input.effectiveDate,
+    amountPaisa: input.amountPaisa,
+    method: input.method,
+    notes: `Staff advance ID: ${advance.id}`,
+  });
+}
+
+export function generateMonthlyPayroll(
+  dbInput: NibashDatabase,
+  input: { staffId: string; periodStart: string; periodEnd: string; bonusPaisa?: number; deductionPaisa?: number },
+): { db: NibashDatabase; record: any; duplicateIgnored: boolean } {
+  const db = dbInput as DB;
+  const state = arrays(db);
+  const staff = state.staff.find((s: any) => s.id === input.staffId);
+  if (!staff) throw new Error('কর্মচারী পাওয়া যায়নি');
+  if (staff.status !== 'active') throw new Error('অব্যাহতিপ্রাপ্ত কর্মচারীর নতুন বেতন শিট করা যাবে না');
+
+  const duplicate = state.payrollRecords.find((r: any) =>
+    r.staffId === input.staffId && r.periodStart === input.periodStart && r.periodEnd === input.periodEnd && r.status !== 'void');
+  if (duplicate) return { db: dbInput, record: duplicate, duplicateIgnored: true };
+
+  const bonus = input.bonusPaisa || 0;
+  const deduction = input.deductionPaisa || 0;
+  validMoney(bonus, 'বোনাস');
+  validMoney(deduction, 'কর্তন');
+
+  let remaining = getStaffPendingAdvancePaisa(dbInput, input.staffId);
+  let applied = 0;
+  const advances = state.staffAdvances.map((a: any) => {
+    if (a.staffId !== input.staffId || a.status === 'reversed' || remaining <= 0) return a;
+    const outstanding = Math.max(0, a.amountPaisa - (a.appliedPaisa || 0));
+    const take = Math.min(outstanding, remaining);
+    if (!take) return a;
+    remaining -= take;
+    applied += take;
+    return { ...a, appliedPaisa: (a.appliedPaisa || 0) + take };
+  });
+
+  const base = staff.baseSalaryPaisa ?? staff.monthlySalaryPaisa ?? 0;
+  const net = Math.max(0, base + bonus - deduction - applied);
+  const record = {
+    id: makeId('payroll'),
+    staffId: input.staffId,
+    periodStart: input.periodStart,
+    periodEnd: input.periodEnd,
+    baseAmountPaisa: base,
+    bonusPaisa: bonus,
+    overtimePaisa: 0,
+    deductionPaisa: deduction,
+    advanceAppliedPaisa: applied,
+    netDuePaisa: net,
+    paidAmountPaisa: 0,
+    status: 'open',
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    db: { ...db, staffAdvances: advances, payrollRecords: [record, ...state.payrollRecords] } as NibashDatabase,
+    record,
+    duplicateIgnored: false,
+  };
+}
+
+export function recordPayrollPayment(
+  dbInput: NibashDatabase,
+  input: { payrollRecordId: string; amountPaisa: number; paymentDate: string; method: PaymentMethod; idempotencyKey: string },
+): { db: NibashDatabase; payment: any } {
+  const db = dbInput as DB;
+  const state = arrays(db);
+  const record = state.payrollRecords.find((r: any) => r.id === input.payrollRecordId);
+  if (!record || record.status === 'void') throw new Error('বেতন শিট পাওয়া যায়নি');
+  if (!Number.isSafeInteger(input.amountPaisa) || input.amountPaisa <= 0) throw new Error('প্রদানের টাকা সঠিক নয়');
+  if (state.payrollPayments.some((p: any) => p.idempotencyKey === input.idempotencyKey)) {
+    throw new Error('এই বেতন প্রদানটি আগেই নথিভুক্ত হয়েছে');
+  }
+  const remaining = Math.max(0, record.netDuePaisa - record.paidAmountPaisa);
+  if (input.amountPaisa > remaining) throw new Error('বাকি বেতনের চেয়ে বেশি দেওয়া যাবে না');
+
+  const staff = state.staff.find((s: any) => s.id === record.staffId);
+  const assignment = state.staffAssignments.find((a: any) => a.staffId === record.staffId);
+  const payment = {
+    id: makeId('ppay'),
+    staffId: record.staffId,
+    payrollRecordId: record.id,
+    amountPaisa: input.amountPaisa,
+    paymentDate: input.paymentDate,
+    method: input.method,
+    idempotencyKey: input.idempotencyKey,
+    status: 'posted',
+    createdAt: new Date().toISOString(),
+  };
+  let next: NibashDatabase = {
+    ...db,
+    payrollPayments: [payment, ...state.payrollPayments],
+    payrollRecords: state.payrollRecords.map((r: any) => r.id === record.id
+      ? { ...r, paidAmountPaisa: r.paidAmountPaisa + input.amountPaisa,
+          status: r.paidAmountPaisa + input.amountPaisa >= r.netDuePaisa ? 'paid' : 'partial' }
+      : r),
+  };
+  next = recordPropertyExpense(next, {
+    propertyId: assignment?.propertyId,
+    category: 'staff_salary',
+    payee: staff?.fullName || 'Staff salary',
+    expenseDate: input.paymentDate,
+    amountPaisa: input.amountPaisa,
+    method: input.method,
+    notes: `Payroll payment ID: ${payment.id}`,
+  });
+  const latestExpense = next.expenses[0];
+  payment.expenseId = latestExpense?.id;
+  return { db: next, payment };
+}
+
+export function reversePayrollPayment(dbInput: NibashDatabase, paymentId: string): NibashDatabase {
+  const db = dbInput as DB;
+  const state = arrays(db);
+  const payment = state.payrollPayments.find((p: any) => p.id === paymentId);
+  if (!payment || payment.status !== 'posted') throw new Error('সক্রিয় বেতন প্রদান পাওয়া যায়নি');
+  const record = state.payrollRecords.find((r: any) => r.id === payment.payrollRecordId);
+  if (!record) throw new Error('সংশ্লিষ্ট বেতন শিট পাওয়া যায়নি');
+
+  const expenses = (db.expenses || []).map((e: any) =>
+    e.id === payment.expenseId ? { ...e, status: 'reversed' } : e);
+  const payrollPayments = state.payrollPayments.map((p: any) =>
+    p.id === paymentId ? { ...p, status: 'reversed', reversedAt: new Date().toISOString() } : p);
+  const paid = Math.max(0, record.paidAmountPaisa - payment.amountPaisa);
+  const payrollRecords = state.payrollRecords.map((r: any) => r.id === record.id
+    ? { ...r, paidAmountPaisa: paid, status: paid >= r.netDuePaisa ? 'paid' : paid > 0 ? 'partial' : 'open' }
+    : r);
+  return { ...db, expenses, payrollPayments, payrollRecords } as NibashDatabase;
+}
