@@ -1,12 +1,8 @@
-YAML
 
 name: Build NibashFlow APK
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -14,16 +10,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies
         run: npm install
@@ -37,18 +31,14 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install Capacitor
+      - name: Setup Capacitor
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android
           npx cap init NibashFlow com.nibashflow.app --web-dir=dist
+          npx cap add android
+          npx cap sync android
 
-      - name: Add Android platform
-        run: npx cap add android
-
-      - name: Sync Android project
-        run: npx cap sync android
-
-      - name: Build debug APK
+      - name: Build APK
         working-directory: android
         run: |
           chmod +x gradlew
@@ -59,4 +49,3 @@ jobs:
         with:
           name: NibashFlow-debug-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
